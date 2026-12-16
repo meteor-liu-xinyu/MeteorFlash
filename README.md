@@ -4,6 +4,7 @@ Windows 专用的轻量翻译工具：**pot 风格的翻译面板** + **Manggo �
 
 - 技术栈：.NET 10 + WinForms 自绘（无 WebView；仅引用 UIAutomation 组件读取选区，不使用 WPF 窗口），净室重写，MIT。
 - 常驻主进程只做托盘 / 热键 / 鼠标钩子 / 自绘面板 / 在线服务；离线 ONNX 推理放在按需启动、空闲自动退出的独立工作进程 `MeteorFlash.OfflineHost`。
+- 轻量常驻：主进程后台常驻时私有内存约 15–25 MB（空闲实测约 15 MB）；离线 ONNX 模型只在按需启动的独立工作进程中加载、空闲自动退出，不占用主进程常驻内存。
 - 界面观感与交互致敬 [pot-app/pot-desktop](https://github.com/pot-app/pot-desktop)。
 
 ## 功能
