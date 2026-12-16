@@ -1,0 +1,13 @@
+const T=(ms=15000)=>AbortSignal.timeout(ms);
+const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const r=await fetch('https://www.bing.com/translator',{signal:T(),headers:{'user-agent':UA,'accept-language':'zh-CN,zh;q=0.9,en;q=0.8'}});
+const cookies=(r.headers.getSetCookie?.()||[]).map(c=>c.split(';')[0]).join('; ');
+const html=await r.text();
+const m=html.match(/params_AbusePreventionHelper\s*=\s*\[([^\]]+)\]/);
+const ig=html.match(/IG:"([0-9A-F]+)"/); const iid=html.match(/data-iid="([^"]+)"/);
+const [key,token]=m[1].split(',');
+console.log('page',r.status,'cookies',cookies.length,'key',key,'tokLen',token.length,'ig',ig?.[1],'iid',iid?.[1]);
+const IID=(iid?.[1]||'translator.5023').replace(/^translator\./,'translator.');
+const body=new URLSearchParams({fromLang:'auto-detect',text:'Hello, world! The weather is nice today.',to:'zh-Hans',token:token.replace(/^"|"$/g,''),key:key.replace(/^"|"$/g,'')});
+const tr=await fetch(`https://www.bing.com/ttranslatev3?isVertical=1&&IG=${ig?.[1]}&IID=${iid?.[1]}`,{method:'POST',signal:T(),headers:{'user-agent':UA,'content-type':'application/x-www-form-urlencoded','referer':'https://www.bing.com/translator','cookie':cookies},body:body.toString()});
+console.log('ttranslatev3',tr.status,(await tr.text()).slice(0,300));

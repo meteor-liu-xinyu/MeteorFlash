@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MeteorFlash.App/MeteorFlash.App.csproj" />
+    <Project Path="src/MeteorFlash.Core/MeteorFlash.Core.csproj" />
+    <Project Path="src/MeteorFlash.OfflineHost/MeteorFlash.OfflineHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MeteorFlash.Tests/MeteorFlash.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,35 @@
+bin/
+obj/
+.cache/
+.ref/
+*.user
+*.suo
+.vs/
+.idea/
+.vscode/
+TestResults/
+spikes/**/bin/
+spikes/**/obj/
+models/**/*.onnx
+models/**/*.spm
+models/**/tokenizer.json
+models/**/*.zip
+
+# 发布输出与安装包（可重建，体积大）
+publish/
+dist/
+
+# 本地工具产物 / 临时预览
+.workbuddy/
+*.miora
+*_preview.png
+
+# 本地运行数据 / 日志 / 词典
+dict/
+*.db
+*.log
+
+# 操作系统产物
+.DS_Store
+Thumbs.db
+Desktop.ini

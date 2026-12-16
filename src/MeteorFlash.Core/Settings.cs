@@ -1,0 +1,263 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace MeteorFlash.Core;
+
+public sealed class ServiceConfig
+{
+    public string Id { get; set; } = "";
+    public bool Enabled { get; set; }
+    /// <summary>凭据一：API Key / Access Key ID / App ID（按服务而定）。</summary>
+    public string ApiKey { get; set; } = "";
+    /// <summary>凭据二：Secret Key / 密钥 / API Key（按服务而定）。</summary>
+    public string SecretKey { get; set; } = "";
+    public string BaseUrl { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string SystemPrompt { get; set; } = "";
+    /// <summary>每期免费额度上限（字符）：-1 未设置（用官方文档默认值），0 不限制，正数为上限。</summary>
+    public int QuotaLimit { get; set; } = -1;
+    /// <summary>本期已用字符数（本地累计，用于避免超出免费额度产生费用）。</summary>
+    public int QuotaUsed { get; set; }
+    /// <summary>用量所属周期（月度 yyyy-MM / 每日 yyyy-MM-dd），跨期自动清零。</summary>
+    public string QuotaPeriodKey { get; set; } = "";
+}
+
+public sealed class AppSettings
+{
+    public int SchemaVersion { get; set; } = 1;
+
+    // 翻译快捷键：有选中文本则划词翻译，没有则呼出面板（RegisterHotKey 字符串形式，见 HotkeySpec）
+    public string Hotkey { get; set; } = "Ctrl+Alt+D";
+
+    // 旧版本双热键字段，仅用于读取迁移；保存时不再写出
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HotkeySelection { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HotkeyPanel { get; set; }
+
+    // 主题：system / dark / light
+    public string Theme { get; set; } = "system";
+    public double PanelWidth { get; set; } = 350;
+    public double FontSize { get; set; } = 16;
+    // 面板半透明度（30–100，100 为不透明；按 5% 一档）
+    public int PanelOpacity { get; set; } = 100;
+    public int SettingsOpacity { get; set; } = 100;
+
+    /// <summary>把不透明度钳制到 30–100 并取整到最近的 5%。</summary>
+    public static int SnapOpacity(int value)
+    {
+        value = Math.Clamp(value, 30, 100);
+        return Math.Clamp((int)Math.Round(value / 5.0, MidpointRounding.AwayFromZero) * 5, 30, 100);
+    }
+
+    public string SourceLanguage { get; set; } = Lang.Auto;
+    public string TargetLanguage { get; set; } = "zh_cn";
+    // 第二目标语言：源语言为自动检测、且检测到的语言等于目标语言时改用它作目标
+    public string SecondTargetLanguage { get; set; } = "en";
+    public string LastSourceText { get; set; } = "";
+
+    // 动态翻译：面板输入停顿后自动翻译
+    public bool DynamicTranslate { get; set; }
+    // 精简显示：划词/取词结果不显示原文输入区；隐藏语言栏
+    public bool HideSource { get; set; }
+    public bool HideLanguageBar { get; set; }
+    // 记住上次窗口位置（拖动后保存，下次打开沿用；关闭时跟随鼠标）
+    public bool RememberPosition { get; set; }
+    public int? LastPanelX { get; set; }
+    public int? LastPanelY { get; set; }
+
+    public bool Pinned { get; set; }
+    public bool HideAfterCopy { get; set; } = true;
+
+    public bool SelectionAssistantEnabled { get; set; } = true;
+    public bool SelectionTriggerDrag { get; set; } = true;
+    public bool SelectionTriggerDoubleClick { get; set; } = true;
+    public string[] SelectionExcludeProcesses { get; set; } =
+    {
+        "MeteorFlash", "MeteorFlash.App", "keepass", "1Password", "Bitwarden", "KeePassXC"
+    };
+
+    public int OfflineIdleMinutes { get; set; } = 3;
+    public bool OfflineAlwaysOn { get; set; }
+
+    public bool AutoStart { get; set; }
+
+    public List<ServiceConfig> Services { get; set; } = new();
+
+    /// <summary>补齐缺失的内置服务并去掉未知项。</summary>
+    public void EnsureDefaults()
+    {
+        foreach (var def in ServiceCatalog.Defaults)
+        {
+            var existing = Services.FirstOrDefault(s => s.Id == def.Id);
+            if (existing == null)
+            {
+                Services.Add(def);
+            }
+            else if (string.IsNullOrEmpty(existing.BaseUrl) && !string.IsNullOrEmpty(def.BaseUrl))
+            {
+                existing.BaseUrl = def.BaseUrl;
+                if (string.IsNullOrEmpty(existing.Model)) existing.Model = def.Model;
+            }
+        }
+    }
+
+    public ServiceConfig? Find(string id) => Services.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+}
+
+public static class ServiceCatalog
+{
+    public const string Local = "local";
+    public const string OpenAi = "openai";
+    public const string Volcengine = "volcengine";
+    public const string Tencent = "tencent";
+    public const string Caiyun = "caiyun";
+    public const string Papago = "papago";
+    public const string VolcMt = "volc_mt";
+    public const string Niutrans = "niutrans";
+    public const string Baidu = "baidu";
+
+    public static readonly ServiceConfig[] Defaults =
+    {
+        new() { Id = Local, Enabled = true },
+        new() { Id = Volcengine, Enabled = true },
+        new() { Id = Tencent, Enabled = true },
+        new() { Id = Caiyun, Enabled = true },
+        new() { Id = Papago, Enabled = true },
+        new() { Id = VolcMt, Enabled = false },
+        new() { Id = Niutrans, Enabled = false },
+        new() { Id = Baidu, Enabled = false },
+        new()
+        {
+            Id = OpenAi, Enabled = false,
+            BaseUrl = "https://api.openai.com/v1", Model = "gpt-4o-mini",
+            SystemPrompt = "You are a professional translation engine. Translate the user's text into the requested target language. Output only the translation, without explanations or quotes."
+        },
+    };
+
+    public static string DisplayName(string id) => id switch
+    {
+        Local => "离线翻译",
+        OpenAi => "OpenAI 兼容",
+        Volcengine => "火山翻译",
+        Tencent => "腾讯翻译君",
+        Caiyun => "彩云小译",
+        Papago => "Papago",
+        VolcMt => "火山引擎机器翻译",
+        Niutrans => "小牛翻译",
+        Baidu => "百度翻译",
+        _ => id,
+    };
+
+    public static bool IsKeylessBuiltIn(string id) =>
+        id is Volcengine or Tencent or Caiyun or Papago;
+}
+
+public sealed class SettingsStore
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+
+    public string Path { get; }
+    public AppSettings Current { get; private set; }
+
+    public event Action<AppSettings>? Changed;
+
+    public SettingsStore(string? path = null)
+    {
+        var dir = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var root = System.IO.Path.Combine(dir, "MeteorFlash");
+        Directory.CreateDirectory(root);
+        Path = path ?? System.IO.Path.Combine(root, "settings.json");
+        var migrated = path == null && MigrateLegacy(root);
+        Current = Load();
+        Current.EnsureDefaults();
+        if (migrated) Save(); // 把迁移后的内容（含新进程名等）回写一份
+    }
+
+    /// <summary>旧版 pot-meteor 的配置在首次启动新版时复制过来（热键 / 主题 / 服务开关等不丢）。</summary>
+    private static bool MigrateLegacy(string root)
+    {
+        try
+        {
+            var target = System.IO.Path.Combine(root, "settings.json");
+            if (File.Exists(target)) return false;
+            var legacy = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "pot-meteor", "settings.json");
+            if (!File.Exists(legacy)) return false;
+            File.Copy(legacy, target);
+            Log.Info("已迁移旧配置: " + legacy);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("迁移旧配置失败: " + ex.Message);
+            return false;
+        }
+    }
+
+    private AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(Path))
+            {
+                var json = File.ReadAllText(Path);
+                var s = JsonSerializer.Deserialize<AppSettings>(json, JsonOpts);
+                if (s != null)
+                {
+                    // 旧版 settings.json 的 HotkeySelection 迁移为统一 Hotkey
+                    if (!string.IsNullOrWhiteSpace(s.HotkeySelection)) s.Hotkey = s.HotkeySelection!;
+                    s.HotkeySelection = null;
+                    s.HotkeyPanel = null;
+                    // 不透明度统一为 5% 一档
+                    s.PanelOpacity = AppSettings.SnapOpacity(s.PanelOpacity);
+                    s.SettingsOpacity = AppSettings.SnapOpacity(s.SettingsOpacity);
+                    // 旧版进程名迁移（划词排除列表）
+                    if (s.SelectionExcludeProcesses is { Length: > 0 })
+                        s.SelectionExcludeProcesses = s.SelectionExcludeProcesses
+                            .Select(p => p switch
+                            {
+                                "pot-meteor" => "MeteorFlash",
+                                "PotMeteor.App" => "MeteorFlash.App",
+                                _ => p,
+                            })
+                            .ToArray();
+                    return s;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("读取设置失败，使用默认值: " + ex.Message);
+            try { File.Copy(Path, Path + ".broken", overwrite: true); } catch { }
+        }
+        return new AppSettings();
+    }
+
+    private readonly object _saveLock = new();
+
+    public void Save()
+    {
+        lock (_saveLock)
+        {
+            try
+            {
+                // 用量统计会在翻译完成后从后台线程触发保存，统一走锁与独立临时文件避免互相覆盖
+                var tmp = Path + "." + Environment.ProcessId + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(Current, JsonOpts));
+                File.Move(tmp, Path, overwrite: true);
+                Changed?.Invoke(Current);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("保存设置失败", ex);
+            }
+        }
+    }
+}
