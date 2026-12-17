@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions use [Semantic Versioning](https://semver.org/).
 
-## [0.2.0] - 2026-12-17
+## [1.1.0] - 2026-12-17
 
 ### Added
 
@@ -35,5 +35,5 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Initial public release: pot-style translation panel, selection assistant, global hotkey, keyless online services, official API services with quota protection, OpenAI-compatible endpoint, ECDICT offline dictionary, OPUS-MT ONNX en↔zh offline translation, tray, single instance, auto-start, Chinese/English UI and per-user installer.
 
-[0.2.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v0.1.0...v0.2.0
+[1.1.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v0.1.0...v1.1.0
 [0.1.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/releases/tag/v0.1.0

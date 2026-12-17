@@ -5,10 +5,10 @@
 Version numbers live in the root [`Directory.Build.props`](../Directory.Build.props):
 
 ```xml
-<Version>0.2.0</Version>
-<AssemblyVersion>0.2.0.0</AssemblyVersion>
-<FileVersion>0.2.0.0</FileVersion>
-<InformationalVersion>0.2.0</InformationalVersion>
+<Version>1.1.0</Version>
+<AssemblyVersion>1.1.0.0</AssemblyVersion>
+<FileVersion>1.1.0.0</FileVersion>
+<InformationalVersion>1.1.0</InformationalVersion>
 ```
 
 Update all four fields together and note the change in [CHANGELOG.md](../CHANGELOG.md). Build scripts and the About dialog read the version from here.
@@ -22,8 +22,8 @@ Prerequisite on the build machine: .NET SDK 10, Inno Setup 6.3+ / 7, offline mod
 powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1 -Variant all
 
 # outputs
-# dist\MeteorFlash-Setup-0.2.0.exe       (full, bundled models + slim dictionary)
-# dist\MeteorFlash-Setup-0.2.0-lite.exe  (lite, online only)
+# dist\MeteorFlash-Setup-1.1.0.exe       (full, bundled models + slim dictionary)
+# dist\MeteorFlash-Setup-1.1.0-lite.exe  (lite, online only)
 ```
 
 Run the tests first:
@@ -66,9 +66,9 @@ The `Release` workflow decodes the PFX into the runner workspace, sets `METEORFL
 Push a tag matching the version:
 
 ```powershell
-git tag -a v0.2.0 -m "MeteorFlash v0.2.0"
+git tag -a v1.1.0 -m "MeteorFlash v1.1.0"
 git push origin main
-git push origin v0.2.0
+git push origin v1.1.0
 ```
 
 The [Release workflow](../.github/workflows/release.yml) runs on `v*` tags, downloads models and ECDICT on the runner, builds both installers, generates `dist\SHA256SUMS.txt` and creates/updates the GitHub Release. If signing secrets are absent it still builds unsigned installers with a clear note.
@@ -76,8 +76,8 @@ The [Release workflow](../.github/workflows/release.yml) runs on `v*` tags, down
 For a manual release:
 
 ```powershell
-gh release create v0.2.0 dist\MeteorFlash-Setup-0.2.0.exe dist\MeteorFlash-Setup-0.2.0-lite.exe `
-  --title "MeteorFlash v0.2.0" --notes-file release-notes.md --latest
+gh release create v1.1.0 dist\MeteorFlash-Setup-1.1.0.exe dist\MeteorFlash-Setup-1.1.0-lite.exe `
+  --title "MeteorFlash v1.1.0" --notes-file docs\release-notes\v1.1.0.md --latest
 ```
 
 Include SHA-256 hashes of both installers in the release notes and state clearly which one is offline and which one is lite.

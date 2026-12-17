@@ -103,7 +103,7 @@ if ($Sign) {
 # 从仓库根 Directory.Build.props 读取版本号（单一来源）
 $propsPath = Join-Path $root "Directory.Build.props"
 [xml]$props = Get-Content -LiteralPath $propsPath -Encoding UTF8
-$ver = "0.2.0"
+$ver = "1.1.0"
 foreach ($pg in $props.Project.PropertyGroup) {
     if ($pg.Version) { $ver = [string]$pg.Version; break }
 }
