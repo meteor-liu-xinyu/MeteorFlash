@@ -327,7 +327,8 @@ internal static class Program
         var monthly = new ServiceConfig { Id = ServiceCatalog.VolcMt, QuotaLimit = 10 };
         Check(ServiceQuota.TryReserve(monthly, 10, day, out _), "monthly reserve ok");
         Check(!ServiceQuota.TryReserve(monthly, 1, day.AddDays(5), out _), "monthly same month capped");
-        Check(ServiceQuota.TryReserve(monthly, 1, new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.FromHours(8)), out _), "monthly resets next month");
+        // 用月中时间避免 UTC 运行器上 +08:00 的 1 月 1 日 0 点折算回上一年 12 月
+        Check(ServiceQuota.TryReserve(monthly, 1, new DateTimeOffset(2027, 1, 2, 10, 0, 0, TimeSpan.FromHours(8)), out _), "monthly resets next month");
         Eq(monthly.QuotaUsed, 1, "monthly used reset then added");
 
         // 额度设为 0 时不拦截（仍统计用量）
