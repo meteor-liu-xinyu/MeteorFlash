@@ -39,6 +39,8 @@ public sealed class ServiceResult
     public string Error { get; set; } = "";
     public long ElapsedMs { get; set; }
     public DictionaryEntry? Dictionary { get; set; }
+    /// <summary>该结果来自本地内存缓存（非本次服务请求）。</summary>
+    public bool FromCache { get; set; }
 
     public static ServiceResult Running(string id, string name) =>
         new() { ServiceId = id, ServiceName = name, Status = ResultStatus.Running };

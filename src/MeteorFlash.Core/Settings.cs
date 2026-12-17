@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using MeteorFlash.Core.Security;
 
 namespace MeteorFlash.Core;
 
@@ -8,8 +9,10 @@ public sealed class ServiceConfig
     public string Id { get; set; } = "";
     public bool Enabled { get; set; }
     /// <summary>凭据一：API Key / Access Key ID / App ID（按服务而定）。</summary>
+    [JsonConverter(typeof(ProtectedStringConverter))]
     public string ApiKey { get; set; } = "";
     /// <summary>凭据二：Secret Key / 密钥 / API Key（按服务而定）。</summary>
+    [JsonConverter(typeof(ProtectedStringConverter))]
     public string SecretKey { get; set; } = "";
     public string BaseUrl { get; set; } = "";
     public string Model { get; set; } = "";
@@ -59,6 +62,8 @@ public sealed class AppSettings
 
     // 动态翻译：面板输入停顿后自动翻译
     public bool DynamicTranslate { get; set; }
+    // 本地翻译缓存：仅当前进程内存（LRU + TTL），退出即清空
+    public bool EnableTranslationCache { get; set; } = true;
     // 精简显示：划词/取词结果不显示原文输入区；隐藏语言栏
     public bool HideSource { get; set; }
     public bool HideLanguageBar { get; set; }
@@ -73,6 +78,11 @@ public sealed class AppSettings
     public bool SelectionAssistantEnabled { get; set; } = true;
     public bool SelectionTriggerDrag { get; set; } = true;
     public bool SelectionTriggerDoubleClick { get; set; } = true;
+    /// <summary>
+    /// 取词兼容模式（默认关闭）：安全读取不到选区时，允许受控模拟一次 Ctrl+C 并备份/还原剪贴板。
+    /// 仅对通过了 SelectionGuard 的前台窗口生效，失败时不会触发截图等敏感程序。
+    /// </summary>
+    public bool SelectionCompatibilityMode { get; set; }
     public string[] SelectionExcludeProcesses { get; set; } =
     {
         "MeteorFlash", "MeteorFlash.App", "keepass", "1Password", "Bitwarden", "KeePassXC"
@@ -80,6 +90,11 @@ public sealed class AppSettings
 
     public int OfflineIdleMinutes { get; set; } = 3;
     public bool OfflineAlwaysOn { get; set; }
+    /// <summary>离线整句翻译束宽：1 贪心（最快），2 / 4 为 beam search（质量优先）。</summary>
+    public int OfflineBeamSize { get; set; } = 1;
+
+    public static int NormalizeBeamSize(int value) =>
+        value >= 4 ? 4 : value >= 2 ? 2 : 1;
 
     public bool AutoStart { get; set; }
 
@@ -177,7 +192,8 @@ public sealed class SettingsStore
         var migrated = path == null && MigrateLegacy(root);
         Current = Load();
         Current.EnsureDefaults();
-        if (migrated) Save(); // 把迁移后的内容（含新进程名等）回写一份
+        // 迁移旧目录、补齐内置服务，并把历史明文凭据落盘为 DPAPI 密文
+        if (migrated || File.Exists(Path)) Save();
     }
 
     /// <summary>旧版 pot-meteor 的配置在首次启动新版时复制过来（热键 / 主题 / 服务开关等不丢）。</summary>
@@ -218,6 +234,7 @@ public sealed class SettingsStore
                     // 不透明度统一为 5% 一档
                     s.PanelOpacity = AppSettings.SnapOpacity(s.PanelOpacity);
                     s.SettingsOpacity = AppSettings.SnapOpacity(s.SettingsOpacity);
+                    s.OfflineBeamSize = AppSettings.NormalizeBeamSize(s.OfflineBeamSize);
                     // 旧版进程名迁移（划词排除列表）
                     if (s.SelectionExcludeProcesses is { Length: > 0 })
                         s.SelectionExcludeProcesses = s.SelectionExcludeProcesses

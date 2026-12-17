@@ -10,6 +10,8 @@ public sealed class OfflineRequest
     [JsonPropertyName("text")] public string Text { get; set; } = "";
     [JsonPropertyName("from")] public string From { get; set; } = "en";
     [JsonPropertyName("to")] public string To { get; set; } = "zh_cn";
+    /// <summary>束宽：1 = 贪心解码，>1 = beam search（2 / 4）。</summary>
+    [JsonPropertyName("beam")] public int Beam { get; set; } = 1;
 }
 
 public sealed class OfflineResponse

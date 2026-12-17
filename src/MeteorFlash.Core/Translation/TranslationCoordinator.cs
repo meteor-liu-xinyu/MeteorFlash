@@ -12,12 +12,17 @@ public sealed class TranslationCoordinator : IDisposable
 
     public Ecdict Dictionary { get; }
     public OfflineClient Offline { get; }
+    public ServiceHealthMonitor Health { get; }
+    public TranslationCache Cache { get; }
 
     /// <summary>额度用量变化（预扣 / 失败退回）时回调，宿主用于立即落盘配置。</summary>
     public Action? QuotaChanged { get; set; }
 
-    public TranslationCoordinator(string modelsDirectory, string? hostPath = null, string? dictDirectory = null, int idleMinutes = 3)
+    public TranslationCoordinator(string modelsDirectory, string? hostPath = null, string? dictDirectory = null, int idleMinutes = 3,
+        ServiceHealthMonitor? health = null, TranslationCache? cache = null)
     {
+        Health = health ?? new ServiceHealthMonitor();
+        Cache = cache ?? new TranslationCache();
         var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
@@ -55,7 +60,10 @@ public sealed class TranslationCoordinator : IDisposable
         IEnumerable<ServiceConfig> configs,
         Action<ServiceResult> onUpdate,
         CancellationToken ct,
-        string? secondTarget = null)
+        string? secondTarget = null,
+        bool useCache = true,
+        string? bypassCacheServiceId = null,
+        AppSettings? settings = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
         var effFrom = Lang.ResolveSource(from, text);
@@ -67,10 +75,30 @@ public sealed class TranslationCoordinator : IDisposable
         foreach (var cfg in configs)
         {
             if (!_services.TryGetValue(cfg.Id, out var svc)) continue;
+
+            // 离线服务的解码质量也会改变结果，纳入缓存键避免切换 beam 后命中旧译文
+            var cacheVariant = svc.RequiresNetwork ? "" : "beam=" + AppSettings.NormalizeBeamSize(settings?.OfflineBeamSize ?? 1);
+            var cacheKey = TranslationCache.BuildKey(cfg.Id, effFrom, effTo, cfg, text, cacheVariant);
+            var bypassCache = string.Equals(cfg.Id, bypassCacheServiceId, StringComparison.OrdinalIgnoreCase);
+            if (useCache && !bypassCache && Cache.TryGet(cacheKey, out var cached) && cached != null)
+            {
+                onUpdate(cached);
+                continue;
+            }
+
             if (!online && svc.RequiresNetwork)
             {
                 // 没联网就不发请求：直接标记为「未联网」跳过，不产生网络错误
                 onUpdate(ServiceResult.Offline(cfg.Id, ServiceCatalog.DisplayName(cfg.Id)));
+                continue;
+            }
+
+            // 在线服务熔断：连续失败后短路跳过，避免每次翻译都白等超时；冷却后自动放行探测请求
+            if (svc.RequiresNetwork && !Health.TryAcquire(cfg.Id, out var retryAfter))
+            {
+                var seconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+                onUpdate(ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg.Id),
+                    $"暂时跳过：连续失败，约 {seconds} 秒后自动重试（点重试可立即恢复）"));
                 continue;
             }
 
@@ -88,7 +116,7 @@ public sealed class TranslationCoordinator : IDisposable
             }
 
             onUpdate(ServiceResult.Running(cfg.Id, ServiceCatalog.DisplayName(cfg.Id)));
-            tasks.Add(RunOneAsync(svc, cfg, text, effFrom, effTo, onUpdate, ct, reserved));
+            tasks.Add(RunOneAsync(svc, cfg, text, effFrom, effTo, onUpdate, ct, reserved, cacheKey, useCache, settings));
         }
         if (reservedAny) QuotaChanged?.Invoke();
         await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -96,7 +124,8 @@ public sealed class TranslationCoordinator : IDisposable
 
     private async Task RunOneAsync(
         ITranslationService svc, ServiceConfig cfg, string text, string from, string to,
-        Action<ServiceResult> onUpdate, CancellationToken ct, int reservedChars)
+        Action<ServiceResult> onUpdate, CancellationToken ct, int reservedChars, string cacheKey, bool useCache,
+        AppSettings? settings)
     {
         var timeoutSeconds = cfg.Id == ServiceCatalog.OpenAi ? 60 : 20;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -112,6 +141,7 @@ public sealed class TranslationCoordinator : IDisposable
                 To = to,
                 Config = cfg,
                 Http = _http,
+                Settings = settings,
             };
             result = await svc.TranslateAsync(ctx, cts.Token).ConfigureAwait(false);
             success = result.Status == ResultStatus.Success;
@@ -136,8 +166,21 @@ public sealed class TranslationCoordinator : IDisposable
                 QuotaChanged?.Invoke();
             }
         }
-        if (result != null && !ct.IsCancellationRequested) onUpdate(result);
+        if (result != null && !ct.IsCancellationRequested)
+        {
+            if (svc.RequiresNetwork)
+            {
+                if (result.Status == ResultStatus.Success) Health.RecordSuccess(cfg.Id);
+                else if (result.Status == ResultStatus.Error) Health.RecordFailure(cfg.Id, result.Error);
+            }
+            if (useCache && result.Status == ResultStatus.Success)
+                Cache.Set(cacheKey, result);
+            onUpdate(result);
+        }
     }
+
+    /// <summary>手动重试某服务时解除其熔断状态。</summary>
+    public void ResetHealth(string serviceId) => Health.Reset(serviceId);
 
     public void Dispose()
     {

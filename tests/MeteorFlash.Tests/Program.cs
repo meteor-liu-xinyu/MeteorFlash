@@ -1,5 +1,6 @@
 using MeteorFlash.Core;
 using MeteorFlash.Core.Dictionary;
+using MeteorFlash.Core.Security;
 using MeteorFlash.Core.Translation;
 using MeteorFlash.OfflineHost;
 using MeteorFlash.App.Views;
@@ -42,6 +43,8 @@ internal static class Program
         TestHotkeyParse();
         TestTokenizer();
         TestEscaping();
+        TestSecretProtection();
+        TestHealthAndCache();
 
         Console.WriteLine($"\n{_passed} passed, {_failed} failed");
         if (_failed > 0)
@@ -161,6 +164,9 @@ internal static class Program
         store.Current.TargetLanguage = "ja";
         store.Current.SecondTargetLanguage = "ko";
         store.Current.DynamicTranslate = true;
+        store.Current.EnableTranslationCache = false;
+        store.Current.OfflineBeamSize = 3;
+        store.Current.SelectionCompatibilityMode = true;
         store.Current.HideSource = true;
         store.Current.HideLanguageBar = true;
         store.Current.RememberPosition = true;
@@ -179,6 +185,9 @@ internal static class Program
         Eq(store2.Current.SecondTargetLanguage, "ko", "persist second target");
         Check(store2.Current.DynamicTranslate && store2.Current.HideSource && store2.Current.HideLanguageBar,
             "persist dynamic/compact flags");
+        Check(!store2.Current.EnableTranslationCache, "persist cache toggle");
+        Eq(store2.Current.OfflineBeamSize, 2, "beam size normalized to 2");
+        Check(store2.Current.SelectionCompatibilityMode, "persist selection compatibility mode");
         Check(store2.Current.RememberPosition && store2.Current.LastPanelX == 321 && store2.Current.LastPanelY == 123,
             "persist panel position");
         Check(store2.Current.PanelOpacity == 75 && store2.Current.SettingsOpacity == 90, "persist panel opacity");
@@ -199,6 +208,7 @@ internal static class Program
         store3.Save();
         Check(!File.ReadAllText(tmpHotkey).Contains("HotkeySelection") && !File.ReadAllText(tmpHotkey).Contains("HotkeyPanel"), "legacy hotkey not persisted");
         Directory.Delete(Path.GetDirectoryName(tmpHotkey)!, true);
+
     }
 
     private static void TestApiKeyServices()
@@ -624,6 +634,212 @@ internal static class Program
             try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); } catch { }
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    private static void TestSecretProtection()
+    {
+        Console.WriteLine("[SecretProtection]");
+        var secret = "sk-test-secret-value";
+        var protectedValue = SecretProtector.Protect(secret);
+        Check(protectedValue.StartsWith(SecretProtector.Prefix, StringComparison.Ordinal), "protected value has dpapi prefix");
+        Check(!protectedValue.Contains(secret, StringComparison.Ordinal), "ciphertext does not contain plaintext");
+        Eq(SecretProtector.Unprotect(protectedValue), secret, "dpapi roundtrip");
+        Eq(SecretProtector.Unprotect("legacy-plain"), "legacy-plain", "legacy plaintext accepted");
+        Eq(SecretProtector.Protect(""), "", "empty secret stays empty");
+        Check(SecretProtector.Protect(protectedValue) == protectedValue, "already protected value not double encrypted");
+
+        var tmp = Path.Combine(Path.GetTempPath(), "MeteorFlash-test-secret-" + Guid.NewGuid().ToString("N"), "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(tmp)!);
+        try
+        {
+            var st = new SettingsStore(tmp);
+            var baidu = st.Current.Find(ServiceCatalog.Baidu)!;
+            baidu.ApiKey = "app-123-secret";
+            baidu.SecretKey = "sec-456-secret";
+            var openai = st.Current.Find(ServiceCatalog.OpenAi)!;
+            openai.ApiKey = "sk-openai-secret";
+            st.Save();
+            var raw = File.ReadAllText(tmp);
+            Check(raw.Contains(SecretProtector.Prefix, StringComparison.Ordinal), "settings file contains encrypted fields");
+            Check(!raw.Contains("app-123-secret", StringComparison.Ordinal), "settings file no plaintext app id");
+            Check(!raw.Contains("sec-456-secret", StringComparison.Ordinal), "settings file no plaintext secret");
+            Check(!raw.Contains("sk-openai-secret", StringComparison.Ordinal), "settings file no plaintext openai key");
+
+            var st2 = new SettingsStore(tmp);
+            Eq(st2.Current.Find(ServiceCatalog.Baidu)!.ApiKey, "app-123-secret", "decrypt app id");
+            Eq(st2.Current.Find(ServiceCatalog.Baidu)!.SecretKey, "sec-456-secret", "decrypt secret");
+            Eq(st2.Current.Find(ServiceCatalog.OpenAi)!.ApiKey, "sk-openai-secret", "decrypt openai key");
+
+            // 旧版明文配置：读取时兼容，构造时自动落盘为密文
+            var legacyPath = Path.Combine(Path.GetDirectoryName(tmp)!, "legacy.json");
+            File.WriteAllText(legacyPath,
+                "{\"Services\":[{\"Id\":\"baidu\",\"ApiKey\":\"legacy-app-id\",\"SecretKey\":\"legacy-secret-key\",\"Enabled\":true}]}");
+            var legacy = new SettingsStore(legacyPath);
+            Eq(legacy.Current.Find(ServiceCatalog.Baidu)!.ApiKey, "legacy-app-id", "legacy plaintext app id readable");
+            Eq(legacy.Current.Find(ServiceCatalog.Baidu)!.SecretKey, "legacy-secret-key", "legacy plaintext secret readable");
+            var legacyRaw = File.ReadAllText(legacyPath);
+            Check(!legacyRaw.Contains("legacy-app-id", StringComparison.Ordinal) &&
+                  !legacyRaw.Contains("legacy-secret-key", StringComparison.Ordinal),
+                "legacy plaintext migrated to ciphertext on load");
+            Check(legacyRaw.Contains(SecretProtector.Prefix, StringComparison.Ordinal), "legacy file rewritten with dpapi");
+        }
+        finally
+        {
+            try { Directory.Delete(Path.GetDirectoryName(tmp)!, true); } catch { }
+        }
+    }
+
+    private static void TestHealthAndCache()
+    {
+        Console.WriteLine("[HealthAndCache]");
+        var now = new DateTimeOffset(2026, 12, 17, 10, 0, 0, TimeSpan.Zero);
+        var health = new ServiceHealthMonitor(() => now)
+        {
+            FailureThreshold = 3,
+            BaseCooldown = TimeSpan.FromSeconds(60),
+            MaxCooldown = TimeSpan.FromMinutes(5),
+        };
+        Check(health.TryAcquire("svc", out _), "health initially closed");
+        health.RecordFailure("svc", "e1");
+        health.RecordFailure("svc", "e2");
+        Check(health.TryAcquire("svc", out _), "below threshold still allowed");
+        health.RecordFailure("svc", "e3");
+        Check(!health.TryAcquire("svc", out var retryAfter), "circuit opens at threshold");
+        Check(retryAfter.TotalSeconds > 0 && retryAfter.TotalSeconds <= 60, "open circuit reports remaining cooldown");
+        Eq(health.GetSnapshot("svc").State, ServiceHealthState.Open, "snapshot shows open");
+        now = now.AddSeconds(61);
+        Check(health.TryAcquire("svc", out _), "half-open probe allowed after cooldown");
+        Eq(health.GetSnapshot("svc").State, ServiceHealthState.HalfOpen, "snapshot shows half-open");
+        health.RecordFailure("svc", "e4");
+        Check(!health.TryAcquire("svc", out retryAfter), "failed probe reopens circuit");
+        Check(retryAfter.TotalSeconds > 60 && retryAfter.TotalSeconds <= 120, "failed probe backs off");
+        now = now.AddSeconds(121);
+        Check(health.TryAcquire("svc", out _), "probe allowed after backoff");
+        health.RecordSuccess("svc");
+        Eq(health.GetSnapshot("svc").State, ServiceHealthState.Closed, "success closes circuit");
+        Eq(health.GetSnapshot("svc").Failures, 0, "success resets failure count");
+        health.RecordFailure("svc", "again");
+        Check(health.TryAcquire("svc", out _), "consecutive opens reset after success");
+        HealthResetCheck(health);
+
+        // LRU + TTL + 配置指纹
+        var cacheNow = new DateTimeOffset(2026, 12, 17, 10, 0, 0, TimeSpan.Zero);
+        var cache = new TranslationCache(() => cacheNow) { Capacity = 2, Ttl = TimeSpan.FromMinutes(15) };
+        var cfgA = new ServiceConfig { Id = ServiceCatalog.OpenAi, Model = "model-a", BaseUrl = "https://a.example/v1" };
+        var cfgB = new ServiceConfig { Id = ServiceCatalog.OpenAi, Model = "model-b", BaseUrl = "https://a.example/v1" };
+        var keyA = TranslationCache.BuildKey(ServiceCatalog.OpenAi, "en", "zh_cn", cfgA, "Hello world");
+        Eq(keyA, TranslationCache.BuildKey(ServiceCatalog.OpenAi, "en", "zh_cn", cfgA, "  Hello world \r\n"), "cache key normalizes whitespace");
+        Check(keyA != TranslationCache.BuildKey(ServiceCatalog.OpenAi, "en", "zh_cn", cfgB, "Hello world"), "cache key includes model");
+        Check(keyA != TranslationCache.BuildKey(ServiceCatalog.OpenAi, "en", "zh_cn", cfgA, "Hello world", "beam=4"), "cache key includes variant");
+        var ok = new ServiceResult
+        {
+            ServiceId = ServiceCatalog.OpenAi, ServiceName = "OpenAI 兼容",
+            Status = ResultStatus.Success, Text = "你好世界", ElapsedMs = 12,
+        };
+        cache.Set(keyA, ok);
+        Check(cache.TryGet(keyA, out var hit) && hit != null, "cache hit");
+        Check(hit != null && hit.FromCache && hit.ElapsedMs == 0 && hit.Text == "你好世界", "cache hit marks FromCache and keeps text");
+        Check(ReferenceEquals(hit, ok) == false, "cache returns a copy");
+        Eq(cache.Count, 1, "cache count");
+        var keyB = TranslationCache.BuildKey(ServiceCatalog.OpenAi, "en", "zh_cn", cfgB, "Hello world");
+        var keyC = TranslationCache.BuildKey(ServiceCatalog.OpenAi, "en", "zh_cn", cfgA, "Another");
+        cache.Set(keyB, ok);
+        cache.Set(keyC, ok);
+        Eq(cache.Count, 2, "cache capacity enforced");
+        Check(!cache.TryGet(keyA, out _), "least recently used entry evicted");
+        cacheNow = cacheNow.AddMinutes(16);
+        Check(!cache.TryGet(keyC, out _), "cache entry expires after ttl");
+
+        // 协调器集成：缓存命中不再调用服务；熔断后短路跳过；手动重置与绕过缓存
+        var dir = Path.Combine(Path.GetTempPath(), "MeteorFlash-test-health-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            NetworkStatus.ProbeOverride = () => true;
+            var clock = new DateTimeOffset(2026, 12, 17, 10, 0, 0, TimeSpan.Zero);
+            var monitor = new ServiceHealthMonitor(() => clock) { FailureThreshold = 2, BaseCooldown = TimeSpan.FromSeconds(60) };
+            using var coord = new TranslationCoordinator(Path.Combine(dir, "models"), null, dir, 1, monitor,
+                new TranslationCache(() => clock));
+            int okCalls = 0;
+            coord.Register(new QuotaFakeService("fake-cache", ctx =>
+            {
+                Interlocked.Increment(ref okCalls);
+                return new ServiceResult
+                {
+                    ServiceId = ctx.Config.Id, ServiceName = "fake-cache",
+                    Status = ResultStatus.Success, Text = "译文" + okCalls, ElapsedMs = 3,
+                };
+            }));
+            var cacheCfg = new List<ServiceConfig> { new() { Id = "fake-cache", Enabled = true } };
+            var updates = new List<ServiceResult>();
+            coord.TranslateAsync("hello", "en", "zh_cn", cacheCfg, r => updates.Add(r), CancellationToken.None).GetAwaiter().GetResult();
+            Eq(okCalls, 1, "first translation calls service");
+            Check(updates.LastOrDefault()?.FromCache == false, "first result not from cache");
+            updates.Clear();
+            coord.TranslateAsync("hello", "en", "zh_cn", cacheCfg, r => updates.Add(r), CancellationToken.None).GetAwaiter().GetResult();
+            Eq(okCalls, 1, "second identical translation served from cache");
+            Check(updates.LastOrDefault() is { FromCache: true, Status: ResultStatus.Success }, "cache hit result success");
+            updates.Clear();
+            coord.TranslateAsync("hello", "en", "zh_cn", cacheCfg, r => updates.Add(r), CancellationToken.None,
+                bypassCacheServiceId: "fake-cache").GetAwaiter().GetResult();
+            Eq(okCalls, 2, "bypass cache forces fresh request");
+            Check(updates.LastOrDefault() is { FromCache: false }, "bypass result not from cache");
+            updates.Clear();
+            coord.TranslateAsync("hello", "en", "zh_cn", cacheCfg, r => updates.Add(r), CancellationToken.None,
+                useCache: false).GetAwaiter().GetResult();
+            Eq(okCalls, 3, "useCache false forces fresh request");
+
+            bool fail = true;
+            int flakyCalls = 0;
+            coord.Register(new QuotaFakeService("fake-flaky", ctx =>
+            {
+                Interlocked.Increment(ref flakyCalls);
+                return fail
+                    ? ServiceResult.Fail(ctx.Config.Id, "fake-flaky", "模拟失败")
+                    : new ServiceResult
+                    {
+                        ServiceId = ctx.Config.Id, ServiceName = "fake-flaky",
+                        Status = ResultStatus.Success, Text = "恢复", ElapsedMs = 1,
+                    };
+            }));
+            var flakyCfg = new List<ServiceConfig> { new() { Id = "fake-flaky", Enabled = true } };
+            for (int i = 0; i < 2; i++)
+            {
+                updates.Clear();
+                coord.TranslateAsync("fail-" + i, "en", "zh_cn", flakyCfg, r => updates.Add(r), CancellationToken.None).GetAwaiter().GetResult();
+                Check(updates.LastOrDefault()?.Status == ResultStatus.Error, "flaky failure reported " + i);
+            }
+            Eq(flakyCalls, 2, "two failures reach service");
+            Eq(coord.Health.GetSnapshot("fake-flaky").State, ServiceHealthState.Open, "coordinator opens circuit");
+            updates.Clear();
+            coord.TranslateAsync("fail-3", "en", "zh_cn", flakyCfg, r => updates.Add(r), CancellationToken.None).GetAwaiter().GetResult();
+            Eq(flakyCalls, 2, "open circuit skips service request");
+            Check(updates.LastOrDefault() is { Status: ResultStatus.Error } &&
+                  updates.Last().Error.Contains("暂时跳过", StringComparison.Ordinal), "circuit skip result explains state");
+            clock = clock.AddSeconds(61);
+            fail = false;
+            updates.Clear();
+            coord.TranslateAsync("recover", "en", "zh_cn", flakyCfg, r => updates.Add(r), CancellationToken.None).GetAwaiter().GetResult();
+            Eq(flakyCalls, 3, "half-open request probes service");
+            Check(updates.LastOrDefault() is { Status: ResultStatus.Success }, "probe success delivered");
+            Eq(coord.Health.GetSnapshot("fake-flaky").State, ServiceHealthState.Closed, "successful probe closes circuit");
+            coord.ResetHealth("fake-flaky");
+            Eq(coord.Health.GetSnapshot("fake-flaky").State, ServiceHealthState.Closed, "manual reset closes circuit");
+        }
+        finally
+        {
+            NetworkStatus.ProbeOverride = null;
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    private static void HealthResetCheck(ServiceHealthMonitor health)
+    {
+        health.RecordFailure("svc", "e1");
+        health.RecordFailure("svc", "e2");
+        health.RecordFailure("svc", "e3");
+        health.Reset("svc");
+        Check(health.TryAcquire("svc", out _), "manual reset clears open circuit");
     }
 
     private static void TestNetworkOfflineSkip()

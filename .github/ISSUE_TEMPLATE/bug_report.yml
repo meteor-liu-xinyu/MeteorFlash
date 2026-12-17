@@ -1,0 +1,49 @@
+name: 问题反馈 / Bug report
+description: 报告可复现的问题（请勿附上真实 API Key 或隐私文本）
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！安全问题请走 [Security Advisories](https://github.com/meteor-liu-xinyu/MeteorFlash/security/advisories/new)，不要公开提交。
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      placeholder: "例如 v0.2.0（完整离线版 / 轻量在线版）"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      placeholder: "例如 Windows 11 23H2 x64"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请描述操作顺序、使用的应用/服务、原文语言和期望结果。
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 可贴出结果卡片文字；日志在 %LOCALAPPDATA%\MeteorFlash\logs\app.log，请先移除隐私内容。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图（可选）
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认
+      options:
+        - label: 我已在最新版本上复现，且内容中不含真实密钥、个人隐私或受版权保护的整篇文章。
+          required: true

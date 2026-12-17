@@ -29,6 +29,11 @@ dict/
 *.db
 *.log
 
+# 签名证书与本地凭据（绝不应提交）
+*.pfx
+*.p12
+codesign.*
+
 # 操作系统产物
 .DS_Store
 Thumbs.db

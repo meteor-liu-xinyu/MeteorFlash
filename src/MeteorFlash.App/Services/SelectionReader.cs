@@ -8,9 +8,9 @@ namespace MeteorFlash.App.Services;
 /// <summary>
 /// 取词：优先用无副作用的读取方式，读不到时按调用方授权决定是否兜底模拟 Ctrl+C。
 ///  - 安全读取：UI Automation TextPattern 读选区 → 经典 Win32 Edit 控件消息直读（EM_GETSEL + WM_GETTEXT）。
-///    全程不模拟按键、不读写剪贴板；划词助手（拖选/双击）只用这一层。
-///  - 兜底模拟 Ctrl+C：仅当 allowCopyFallback = true（热键触发取词）且前台通过 SelectionGuard 时，
-///    由 ClipboardCopyFallback 备份剪贴板 → 发一次 Ctrl+C → 读回 → 还原。
+///    全程不模拟按键、不读写剪贴板。
+///  - 兜底模拟 Ctrl+C：仅当 allowCopyFallback = true（热键触发取词，或用户显式开启划词兼容模式）
+///    且前台通过 SelectionGuard 时，由 ClipboardCopyFallback 备份剪贴板 → 发一次 Ctrl+C → 读回 → 还原。
 /// 前台为截图 / 标注类窗口或无边框置顶覆盖层时由 SelectionGuard 拦截，直接返回空。
 /// </summary>
 public static class SelectionReader

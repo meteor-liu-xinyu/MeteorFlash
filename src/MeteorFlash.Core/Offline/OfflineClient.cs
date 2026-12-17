@@ -32,8 +32,29 @@ public sealed class OfflineClient : IAsyncDisposable
     }
 
     public bool HostExists => File.Exists(_hostPath);
+    public string ModelsDirectory => _modelsDir;
 
-    public async Task<OfflineResponse> TranslateAsync(string text, string from, string to, CancellationToken ct)
+    /// <summary>完整离线翻译所需模型是否已就位（en↔zh 双向均有 encoder 与任一 decoder）。</summary>
+    public bool ModelsAvailable
+    {
+        get
+        {
+            try
+            {
+                foreach (var dir in new[] { "en-zh", "zh-en" })
+                {
+                    var d = Path.Combine(_modelsDir, dir);
+                    if (!File.Exists(Path.Combine(d, "encoder_model_quantized.onnx"))) return false;
+                    if (!File.Exists(Path.Combine(d, "decoder_model_merged_quantized.onnx")) &&
+                        !File.Exists(Path.Combine(d, "decoder_model_quantized.onnx"))) return false;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+    }
+
+    public async Task<OfflineResponse> TranslateAsync(string text, string from, string to, CancellationToken ct, int beamSize = 1)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -45,6 +66,7 @@ public sealed class OfflineClient : IAsyncDisposable
                 Text = text,
                 From = from,
                 To = to,
+                Beam = Math.Clamp(beamSize, 1, 4),
             };
 
             for (int attempt = 0; ; attempt++)

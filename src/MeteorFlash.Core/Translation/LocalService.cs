@@ -54,7 +54,8 @@ public sealed class LocalService : ITranslationService
         var dictMissing = !_dict.IsInstalled && LanguageDetector.IsWordOrPhrase(text) && ctx.From == "en";
         try
         {
-            var resp = await _offline.TranslateAsync(text, ctx.From, ctx.To, ct).ConfigureAwait(false);
+            var beam = AppSettings.NormalizeBeamSize(ctx.Settings?.OfflineBeamSize ?? 1);
+            var resp = await _offline.TranslateAsync(text, ctx.From, ctx.To, ct, beam).ConfigureAwait(false);
             if (resp.Type == "result" && !string.IsNullOrWhiteSpace(resp.Text))
                 return ServiceUtil.Ok(ctx, resp.Text, sw);
 

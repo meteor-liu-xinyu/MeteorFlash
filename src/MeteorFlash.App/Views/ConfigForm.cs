@@ -673,6 +673,9 @@ public sealed class ConfigForm : Form
 
         card.AddRow("动态翻译", "输入停顿约 0.8 秒后自动翻译，不必每次按 Ctrl+Enter。",
             MakeToggle(_draft.DynamicTranslate, v => _draft.DynamicTranslate = v));
+        card.AddRow("本地翻译缓存",
+            "当前运行期间在内存中缓存成功译文（最多 300 条、15 分钟过期），重复内容不再请求服务；退出即清空、不写磁盘。",
+            MakeToggle(_draft.EnableTranslationCache, v => _draft.EnableTranslationCache = v));
         card.AddRow("隐藏原文", "精简显示：划词 / 取词结果时隐藏原文输入区；手动打开面板输入时仍显示。",
             MakeToggle(_draft.HideSource, v => _draft.HideSource = v));
         card.AddRow("隐藏语言栏", "精简显示：隐藏源语言 / 目标语言切换栏。",
@@ -784,24 +787,24 @@ public sealed class ConfigForm : Form
         switch (id)
         {
             case ServiceCatalog.VolcMt:
-                card.AddRow("Access Key ID", null, MakeInput(cfg.ApiKey, 340, onChanged: v => cfg.ApiKey = v.Trim()));
-                card.AddRow("Secret Access Key", "仅保存在本机配置文件中（明文）。",
+                card.AddRow("Access Key ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
+                card.AddRow("Secret Access Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
                     MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
                 break;
             case ServiceCatalog.Niutrans:
-                card.AddRow("APP ID", null, MakeInput(cfg.ApiKey, 340, onChanged: v => cfg.ApiKey = v.Trim()));
-                card.AddRow("API Key", "仅保存在本机配置文件中（明文）。",
+                card.AddRow("APP ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
+                card.AddRow("API Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
                     MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
                 break;
             case ServiceCatalog.Baidu:
-                card.AddRow("APP ID", null, MakeInput(cfg.ApiKey, 340, onChanged: v => cfg.ApiKey = v.Trim()));
-                card.AddRow("密钥", "仅保存在本机配置文件中（明文）。",
+                card.AddRow("APP ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
+                card.AddRow("密钥", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
                     MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
                 break;
             case ServiceCatalog.OpenAi:
                 card.AddRow("BaseUrl", "接口根地址，例如 https://api.deepseek.com/v1。",
                     MakeInput(cfg.BaseUrl, 340, onChanged: v => cfg.BaseUrl = v.Trim()));
-                card.AddRow("API Key", "仅保存在本机配置文件中（明文）。",
+                card.AddRow("API Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
                     MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
                 card.AddRow("模型", "例如 gpt-4o-mini、deepseek-chat、qwen-mt-turbo。",
                     MakeInput(cfg.Model, 240, onChanged: v => cfg.Model = v.Trim()));
@@ -829,7 +832,7 @@ public sealed class ConfigForm : Form
         }
 
         var note = AddCard(new SettingsCard());
-        note.AddRow("说明", "凭据与用量均只保存在本机 settings.json，不会上传到其它位置；用量为本机统计值，仅供参考。", null);
+        note.AddRow("说明", "凭据使用 Windows DPAPI 按当前用户加密后保存在本机 settings.json，不会上传到其它位置；换 Windows 用户或换机后需重新填写。用量为本机统计值，仅供参考。", null);
     }
 
     private void BuildSelection()
@@ -842,6 +845,9 @@ public sealed class ConfigForm : Form
             MakeToggle(_draft.SelectionTriggerDrag, v => _draft.SelectionTriggerDrag = v));
         card.AddRow("双击选词后弹出", null,
             MakeToggle(_draft.SelectionTriggerDoubleClick, v => _draft.SelectionTriggerDoubleClick = v));
+        card.AddRow("取词兼容模式",
+            "默认关闭。某些 Electron / Qt 应用和终端不暴露 UI Automation 选区，开启后安全读取失败时会受控模拟一次 Ctrl+C（先备份并随后还原剪贴板）；截图、标注工具和排除的进程始终不会触发。",
+            MakeToggle(_draft.SelectionCompatibilityMode, v => _draft.SelectionCompatibilityMode = v));
         _excludeField = MakeInput(string.Join(", ", _draft.SelectionExcludeProcesses), 340);
         _excludeField.Inner.TextChanged += (_, _) => { _draft.SelectionExcludeProcesses = SplitProcesses(_excludeField.Text); MarkChanged(); };
         card.AddRow("排除的进程", "在这些程序中不读取选区，用逗号分隔。", _excludeField);
@@ -866,20 +872,33 @@ public sealed class ConfigForm : Form
 
         var card2 = AddCard(new SettingsCard());
         var offlineOk = _host.Coordinator.Offline.HostExists;
+        var modelsOk = _host.Coordinator.Offline.ModelsAvailable;
         var status = new Label
         {
             AutoSize = true,
             BackColor = ThemeManager.Current.Card1,
-            ForeColor = offlineOk ? ThemeManager.Current.Fg : ThemeManager.Current.Error,
+            ForeColor = offlineOk && modelsOk ? ThemeManager.Current.Fg : ThemeManager.Current.Error,
             Font = new Font(Draw.UiFont, 9.5f),
-            Text = offlineOk ? "工作进程可用" : "未找到工作进程",
+            Text = !offlineOk ? "未找到工作进程"
+                : modelsOk ? "工作进程与离线模型可用"
+                : "工作进程可用，但未安装离线模型（安装完整离线版可启用）",
             UseMnemonic = false,
         };
         card2.AddRow("离线神经翻译",
-            "整句离线翻译运行在独立工作进程中，按需启动、空闲自动退出以节省内存；模型位于程序目录 models/ 下。", status);
+            "整句离线翻译运行在独立工作进程中，按需启动、空闲自动退出以节省内存；模型位于程序目录 models/ 下。轻量在线版不包含离线模型与词典，可改用完整离线版安装包。", status);
         card2.AddRow("离线引擎常驻",
             "常驻内存以换取更快的响应；关闭后按空闲时间自动退出。",
             MakeToggle(_draft.OfflineAlwaysOn, v => _draft.OfflineAlwaysOn = v));
+        var beam = MakeSelect(new[]
+        {
+            new SelectField.Option("1", "快速（贪心）"),
+            new SelectField.Option("2", "均衡（beam=2）"),
+            new SelectField.Option("4", "高质量（beam=4）"),
+        }, AppSettings.NormalizeBeamSize(_draft.OfflineBeamSize).ToString(),
+            v => _draft.OfflineBeamSize = AppSettings.NormalizeBeamSize(int.TryParse(v, out var b) ? b : 1));
+        card2.AddRow("整句翻译质量",
+            "快速：贪心解码，延迟最低；均衡 / 高质量：beam search，长句质量更好但更慢。优先使用 KV-cache 合并解码器，模型缺失时自动回退。",
+            beam);
         _idleField = MakeInput(_draft.OfflineIdleMinutes.ToString(), 86, maxLength: 3);
         _idleField.Inner.TextChanged += (_, _) =>
         {
@@ -978,9 +997,13 @@ public sealed class ConfigForm : Form
 
     private void BuildAbout()
     {
+        var asm = typeof(ConfigForm).Assembly;
+        var version = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                      ?? asm.GetName().Version?.ToString() ?? "0.0.0";
+        version = version.Split('+')[0];
         _about = new AboutView(
             _logo,
-            "版本 0.1.0",
+            "版本 " + version,
             "Windows 专用翻译面板与划词助手。界面观感与交互致敬 pot-app/pot-desktop。",
             "许可：MIT。第三方组件：ECDICT（MIT）、OPUS-MT（Apache-2.0）、ONNX Runtime（MIT）。",
             new[]

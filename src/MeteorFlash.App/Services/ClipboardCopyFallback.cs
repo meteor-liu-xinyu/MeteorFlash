@@ -7,13 +7,13 @@ using MeteorFlash.Core;
 namespace MeteorFlash.App.Services;
 
 /// <summary>
-/// 热键取词的最后兜底：仅当 UIA / Win32 消息都读不到选区时，才模拟一次 Ctrl+C。
+/// 取词的最后兜底：仅当 UIA / Win32 消息都读不到选区时，才模拟一次 Ctrl+C。
 /// 安全约束：
 ///  - 前台必须通过 SelectionGuard（截图/标注工具、无边框置顶覆盖层、用户排除进程一律不发键）；
 ///  - 发送前等待热键修饰键（Ctrl/Alt/Shift/Win）松开，避免变成 Ctrl+Alt+C 之类；
 ///  - 等待与发送之间前台切换则放弃；
 ///  - 剪贴板先备份，读回后立即还原（失败回退，不把用户剪贴板留在被覆盖状态）。
-/// 划词助手路径不调用本类。
+/// 划词助手仅在用户显式开启兼容模式时调用本类，默认关闭。
 /// </summary>
 public static class ClipboardCopyFallback
 {

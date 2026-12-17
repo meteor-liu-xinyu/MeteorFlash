@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using MeteorFlash.Core.Offline;
 
@@ -156,7 +156,7 @@ internal static class Program
                 _engine = new OpusMtEngine(dir);
                 _engineKey = dir;
             }
-            var result = _engine.Translate(req.Text, req.From, req.To, CancellationToken.None);
+            var result = _engine.Translate(req.Text, req.From, req.To, CancellationToken.None, Math.Clamp(req.Beam, 1, 4));
             if (string.IsNullOrWhiteSpace(result))
                 return OfflineResponse.Err(req.Id, "empty", "离线引擎返回空结果");
             return OfflineResponse.Ok(req.Id, result);

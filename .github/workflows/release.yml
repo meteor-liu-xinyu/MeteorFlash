@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    env:
+      CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
+      CODESIGN_PFX_PASSWORD: ${{ secrets.CODESIGN_PFX_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Fetch offline models
+        shell: bash
+        run: bash tools/model-prep/fetch-models.sh all
+
+      - name: Download ECDICT dictionary
+        shell: pwsh
+        run: |
+          curl.exe -fL --retry 3 -o ecdict.zip "https://github.com/skywind3000/ECDICT/releases/download/1.0.28/ecdict-sqlite-28.zip"
+          Expand-Archive -LiteralPath ecdict.zip -DestinationPath ecdict -Force
+          $db = Get-ChildItem ecdict -Recurse -Filter stardict.db -File | Select-Object -First 1
+          if (-not $db) { throw "stardict.db not found in ECDICT archive" }
+          "ECDICT_DB=$($db.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Decode signing certificate
+        if: ${{ env.CODESIGN_PFX_BASE64 != '' }}
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes("$PWD\codesign.pfx", [Convert]::FromBase64String($env:CODESIGN_PFX_BASE64))
+          "METEORFLASH_SIGN_PFX=$PWD\codesign.pfx" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "METEORFLASH_SIGN_PFX_PASSWORD=$env:CODESIGN_PFX_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build installers
+        shell: pwsh
+        run: |
+          $sign = if ($env:METEORFLASH_SIGN_PFX) { @("-Sign") } else { @() }
+          & .\tools\build-installer.ps1 -Variant all -DictDb $env:ECDICT_DB @sign
+
+      - name: Generate checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist -Filter *.exe | Sort-Object Name
+          $lines = foreach ($f in $files) {
+            "{0}  {1}" -f (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $f.Name
+          }
+          $lines | Set-Content -LiteralPath dist\SHA256SUMS.txt -Encoding ascii
+          Get-Content -LiteralPath dist\SHA256SUMS.txt
+
+      - name: Remove temporary signing material
+        if: always()
+        shell: pwsh
+        run: Remove-Item codesign.pfx -Force -ErrorAction SilentlyContinue
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.exe
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          draft: false
+          prerelease: false

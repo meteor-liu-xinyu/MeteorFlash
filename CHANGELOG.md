@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions use [Semantic Versioning](https://semver.org/).
+
+## [0.2.0] - 2026-12-17
+
+### Added
+
+- Credentials (`ApiKey` / `SecretKey`) are now encrypted at rest with Windows DPAPI (current-user scope); legacy plaintext settings are migrated automatically on first start, and credential inputs are masked in Settings.
+- Selection assistant **compatibility mode** (opt-in, off by default): when safe UI Automation / Win32 Edit reading fails, a single controlled Ctrl+C is sent with clipboard backup and restoration. Screenshot/annotation tools and excluded processes remain protected.
+- Online service health monitor with circuit breaker: after 3 consecutive failures a service is skipped for 60 seconds, then backs off exponentially up to 5 minutes; cooldown probes recover automatically and the card retry button bypasses both breaker and cache.
+- In-memory LRU translation cache (300 entries, 15 minutes, memory only, toggle in Settings → General). Cache hits are marked as `缓存` and do not consume API quota.
+- Offline translation now prefers the merged KV-cache ONNX decoder, cutting per-token work from O(n²) to O(n). New decoding quality setting: greedy / beam-2 / beam-4. Legacy non-cached decoder remains as a fallback for existing model directories.
+- Installer is split into a **full offline edition** (`MeteorFlash-Setup-<version>.exe`) and a **lite online edition** (`MeteorFlash-Setup-<version>-lite.exe`) sharing the same AppId. `build-installer.ps1 -Variant all` builds both; the full edition ships the merged decoder and slim dictionary only.
+- Authenticode signing script (`tools/sign.ps1`) for PFX or certificate-store signing, wired into `build-installer.ps1 -Sign`; release workflow supports optional signing via GitHub Secrets.
+- GitHub Actions CI (build + tests) and tag-driven release workflow; English README, screenshots, changelog, contributing guide, security policy, issue and PR templates.
+- Version number now comes from a single `Directory.Build.props`; the About dialog reads the assembly version at runtime.
+- Settings → Offline shows whether offline models are installed, which distinguishes full and lite editions.
+
+### Changed
+
+- `TranslationCoordinator.TranslateAsync` accepts optional `useCache`, `bypassCacheServiceId` and `settings` arguments; existing callers remain source-compatible.
+- `publish.ps1` accepts `-Variant full|lite`, writes `variant.txt` into the staging directory, and no longer stages the legacy decoder when the merged decoder is available.
+- Model download script fetches the merged decoder instead of the legacy decoder.
+
+### Fixed
+
+- Repeated translations of the same text no longer trigger duplicate online requests by default.
+- A service that keeps failing no longer makes every translation wait for its timeout.
+- Fresh retry after a cached result now forces a new request and resets the circuit breaker for that service.
+
+## [0.1.0] - 2026-12-16
+
+### Added
+
+- Initial public release: pot-style translation panel, selection assistant, global hotkey, keyless online services, official API services with quota protection, OpenAI-compatible endpoint, ECDICT offline dictionary, OPUS-MT ONNX en↔zh offline translation, tray, single instance, auto-start, Chinese/English UI and per-user installer.
+
+[0.2.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/releases/tag/v0.1.0

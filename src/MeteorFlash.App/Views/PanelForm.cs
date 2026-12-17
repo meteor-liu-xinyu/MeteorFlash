@@ -269,7 +269,7 @@ public sealed partial class PanelForm : Form
         _results.RemoveAll(r => r.Status is ResultStatus.Running or ResultStatus.Pending);
     }
 
-    private async Task TranslateAsync(string text)
+    private async Task TranslateAsync(string text, string? bypassCacheServiceId = null)
     {
         text = (text ?? "").Trim();
         if (text.Length == 0)
@@ -313,7 +313,9 @@ public sealed partial class PanelForm : Form
             if (configs.Count > 0)
             {
                 await _host.Coordinator.TranslateAsync(text, _sourceLang, _targetLang, configs,
-                    r => OnResult(requestId, r), cts.Token, settings.SecondTargetLanguage);
+                    r => OnResult(requestId, r), cts.Token, settings.SecondTargetLanguage,
+                    useCache: settings.EnableTranslationCache, bypassCacheServiceId: bypassCacheServiceId,
+                    settings: settings);
             }
         }
         catch (OperationCanceledException) { }
@@ -367,9 +369,9 @@ public sealed partial class PanelForm : Form
         Recompute();
     }
 
-    private void RetranslateCurrent()
+    private void RetranslateCurrent(string? bypassCacheServiceId = null)
     {
-        if (!string.IsNullOrWhiteSpace(_input.Text)) _ = TranslateAsync(_input.Text);
+        if (!string.IsNullOrWhiteSpace(_input.Text)) _ = TranslateAsync(_input.Text, bypassCacheServiceId);
     }
 
     // ---------------- 测量与布局 ----------------
@@ -884,7 +886,9 @@ public sealed partial class PanelForm : Form
         }
         else if (action.StartsWith("retry:", StringComparison.Ordinal))
         {
-            RetranslateCurrent();
+            var id = action["retry:".Length..];
+            _host.Coordinator.ResetHealth(id); // 手动重试立即解除该服务的熔断
+            RetranslateCurrent(id);            // 并绕过缓存，向该服务重新请求
         }
     }
 
@@ -1083,7 +1087,8 @@ public sealed partial class PanelForm : Form
             ResultStatus.Running => "翻译中",
             ResultStatus.Error => "失败",
             ResultStatus.Offline => "未联网",
-            ResultStatus.Success => r.ElapsedMs >= 1000 ? $"{r.ElapsedMs / 1000.0:0.0}s" : $"{r.ElapsedMs}ms",
+            ResultStatus.Success => r.FromCache ? "缓存"
+                : r.ElapsedMs >= 1000 ? $"{r.ElapsedMs / 1000.0:0.0}s" : $"{r.ElapsedMs}ms",
             _ => "",
         };
         if (status.Length > 0)

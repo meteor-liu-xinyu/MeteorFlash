@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -12,7 +12,6 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>MeteorFlash</AssemblyName>
     <RootNamespace>MeteorFlash.App</RootNamespace>
-    <Version>0.1.0</Version>
     <NoWarn>$(NoWarn);CA1416;WFO5001;WFO1000</NoWarn>
   </PropertyGroup>
 
