@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions use [Semantic Versioning](https://semver.org/).
 
+## [1.1.2] - 2026-12-23
+
+### Fixed
+
+- The global hotkey now prefers a guarded Ctrl+C copy for non-terminal GUI applications instead of trusting UI Automation text first. This fixes offset selection text in PDF readers (including LaTeX-compiled PDFs), where the foreground-edge PDF provider returned the same wrong selection for every text element while the real clipboard content was correct. Screenshot/annotation tools and excluded processes are still blocked; terminal processes never receive Ctrl+C.
+- Clipboard fallback now waits for all physical keys (not only modifiers) to be released before injecting Ctrl+C, and allows more time for slow PDF readers to update and expose clipboard text.
+- The selection assistant now gives clipboard/PDF paths a 4 second timeout instead of the 900 ms safe-read timeout.
+- If a PDF viewer is detected and the clipboard copy still returns nothing, the app no longer falls back to the known-offset UI Automation text; it reports no selection for that attempt instead of returning wrong text.
+
 ## [1.1.1] - 2026-12-23
 
 ### Fixed
@@ -42,6 +51,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Initial public release: pot-style translation panel, selection assistant, global hotkey, keyless online services, official API services with quota protection, OpenAI-compatible endpoint, ECDICT offline dictionary, OPUS-MT ONNX en↔zh offline translation, tray, single instance, auto-start, Chinese/English UI and per-user installer.
 
+[1.1.2]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v0.1.0...v1.1.0
 [0.1.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/releases/tag/v0.1.0

@@ -106,9 +106,10 @@ public sealed class AppController : ApplicationContext, IPanelHost
         string text = "";
         try
         {
-            // 热键是用户显式触发：安全读取（UIA / Win32 Edit 消息）失败时允许一次受控 Ctrl+C 兜底
+            // 热键是用户显式触发：优先使用受控 Ctrl+C 读取“实际选中内容”，避免部分应用（尤其 PDF）的 UIA 文本偏移；
+            // 终端会跳过 Ctrl+C（中断信号），仍先尝试安全读取。所有路径都受截图工具/排除进程保护并还原剪贴板。
             text = await SelectionReader.ReadSelectedTextAsync(excludedProcesses: Settings.SelectionExcludeProcesses, point: anchor,
-                allowCopyFallback: true, preferPdfClipboard: Settings.SelectionPreferClipboardForPdf);
+                allowCopyFallback: true, preferPdfClipboard: Settings.SelectionPreferClipboardForPdf, clipboardFirst: true);
         }
         catch (Exception ex)
         {

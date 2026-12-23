@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Text;
 using System.Windows.Automation;
 using System.Windows.Forms;
+using MeteorFlash.Core;
 
 namespace MeteorFlash.App.Services;
 
@@ -18,12 +19,12 @@ namespace MeteorFlash.App.Services;
 public static class SelectionReader
 {
     public static Task<string> ReadSelectedTextAsync(CancellationToken ct = default, string[]? excludedProcesses = null,
-        Point? point = null, bool allowCopyFallback = false, bool preferPdfClipboard = true)
+        Point? point = null, bool allowCopyFallback = false, bool preferPdfClipboard = true, bool clipboardFirst = false)
     {
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
-            try { tcs.TrySetResult(ReadCore(ct, excludedProcesses, point, allowCopyFallback, preferPdfClipboard)); }
+            try { tcs.TrySetResult(ReadCore(ct, excludedProcesses, point, allowCopyFallback, preferPdfClipboard, clipboardFirst)); }
             catch (Exception ex) { tcs.TrySetException(ex); }
         })
         {
@@ -36,7 +37,7 @@ public static class SelectionReader
     }
 
     private static string ReadCore(CancellationToken ct, string[]? excludedProcesses, Point? point, bool allowCopyFallback,
-        bool preferPdfClipboard)
+        bool preferPdfClipboard, bool clipboardFirst)
     {
         if (ct.IsCancellationRequested) return "";
         // 截图 / 标注窗口、无边框置顶覆盖层：不取词也不弹工具条，更不会发键
@@ -45,10 +46,17 @@ public static class SelectionReader
         {
             // PDF 阅读器（尤其 LaTeX 编译的 PDF）的 UIA 选区文本可能整体偏移：
             // 此时剪贴板 Ctrl+C 才是用户实际选中的内容，允许兜底时优先走剪贴板。
-            if (allowCopyFallback && preferPdfClipboard && PdfViewerDetector.IsPdfViewerForeground())
+            var pdf = allowCopyFallback && preferPdfClipboard && PdfViewerDetector.IsPdfViewerForeground();
+            if (allowCopyFallback && (clipboardFirst || pdf))
             {
                 var pdfCopied = Normalize(ClipboardCopyFallback.TryRead(ct, excludedProcesses));
                 if (pdfCopied.Length > 0) return pdfCopied;
+                if (pdf)
+                {
+                    // PDF 阅读器的 UIA 选区已知可能返回错误偏移，宁可本次不取词也不回退到错误文本
+                    Log.Warn("PDF 剪贴板取词为空，跳过 UI Automation 回退");
+                    return "";
+                }
             }
             var text = Normalize(ReadSelectionText(point, ct));
             if (text.Length > 0) return text;

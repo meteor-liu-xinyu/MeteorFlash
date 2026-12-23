@@ -120,8 +120,11 @@ public sealed class SelectionAssistant : IDisposable
         if (!SelectionGuard.IsSafeForeground(_settings().SelectionExcludeProcesses)) return;
         _readCts?.Cancel();
         _readCts?.Dispose();
-        // 兼容模式下 Ctrl+C 兜底需要额外的等待时间（复制 + 读回 + 还原剪贴板）
-        var timeoutMs = _settings().SelectionCompatibilityMode ? 2500 : 900;
+        var settings = _settings();
+        var allowClipboard = settings.SelectionCompatibilityMode ||
+            (settings.SelectionPreferClipboardForPdf && PdfViewerDetector.IsPdfViewerForeground());
+        // 兼容模式 / PDF 剪贴板路径需要额外的等待时间（等按键松开 + 复制 + 读回 + 还原剪贴板）
+        var timeoutMs = allowClipboard ? 4000 : 900;
         var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs));
         _readCts = cts;
         int x = _triggerX, y = _triggerY;
@@ -135,9 +138,6 @@ public sealed class SelectionAssistant : IDisposable
             {
                 // 默认只走无副作用的安全读取（UIA TextPattern / Win32 Edit 消息）；
                 // 用户显式开启兼容模式后，安全读取失败时才允许受控 Ctrl+C 兜底（仍受 SelectionGuard 与排除进程约束）
-                var settings = _settings();
-                var allowClipboard = settings.SelectionCompatibilityMode ||
-                    (settings.SelectionPreferClipboardForPdf && PdfViewerDetector.IsPdfViewerForeground());
                 text = await SelectionReader.ReadSelectedTextAsync(cts.Token, settings.SelectionExcludeProcesses,
                     new System.Drawing.Point(x, y), allowCopyFallback: allowClipboard,
                     preferPdfClipboard: settings.SelectionPreferClipboardForPdf).ConfigureAwait(false);

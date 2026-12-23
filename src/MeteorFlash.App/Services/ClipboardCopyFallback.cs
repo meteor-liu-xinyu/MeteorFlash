@@ -17,7 +17,15 @@ namespace MeteorFlash.App.Services;
 /// </summary>
 public static class ClipboardCopyFallback
 {
-    private const int CopyWaitMs = 450;
+    private const int CopyWaitMs = 900;
+    private const int KeysReleaseTimeoutMs = 1200;
+
+    private static readonly HashSet<string> TerminalProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "WindowsTerminal", "conhost", "OpenConsole", "cmd", "powershell", "pwsh",
+        "mintty", "wezterm", "wezterm-gui", "alacritty", "kitty", "hyper", "Tabby",
+        "putty", "MobaXterm", "SecureCRT", "bash", "wsl", "ubuntu", "debian", "kali",
+    };
 
     /// <summary>尝试用一次 Ctrl+C 读取当前前台应用的选中文本；任何安全检查不通过或未复制到文本时返回空。</summary>
     public static string TryRead(CancellationToken ct, string[]? excludedProcesses = null, bool bypassGuardForTest = false)
@@ -29,9 +37,11 @@ public static class ClipboardCopyFallback
             var fg = NativeMethods.GetForegroundWindow();
             if (fg == IntPtr.Zero) return "";
             if (!bypassGuardForTest && IsOwnProcess(fg)) return "";
+            // 终端里 Ctrl+C 是中断信号，不能作为取词兜底
+            if (!bypassGuardForTest && IsTerminalForeground()) return "";
 
-            if (!WaitModifiersReleased(ct, 450)) return "";
-            // 等待修饰键松开期间前台可能已切换：发送前重新校验
+            if (!WaitKeysReleased(ct, KeysReleaseTimeoutMs)) return "";
+            // 等待按键松开期间前台可能已切换：发送前重新校验
             if (NativeMethods.GetForegroundWindow() != fg) return "";
             if (!bypassGuardForTest && !SelectionGuard.IsSafeForeground(excludedProcesses)) return "";
 
@@ -51,7 +61,7 @@ public static class ClipboardCopyFallback
                     {
                         // 序列号变化可能早于目标应用把数据完全写入剪贴板：稍等并轮询文本
                         Thread.Sleep(25);
-                        text = WaitReadClipboardText(250, ct);
+                        text = WaitReadClipboardText(500, ct);
                     }
                 }
             }
@@ -87,23 +97,43 @@ public static class ClipboardCopyFallback
         }
     }
 
-    /// <summary>等待物理修饰键松开（热键触发时 Ctrl/Alt 仍处于按下状态，立即发 C 会变成组合键）。超时则放弃。</summary>
-    private static bool WaitModifiersReleased(CancellationToken ct, int timeoutMs)
+    /// <summary>等待物理按键松开（热键触发时修饰键与主键可能仍被按住，立即发 Ctrl+C 可能被解释成别的组合键）。超时则放弃。</summary>
+    private static bool WaitKeysReleased(CancellationToken ct, int timeoutMs)
     {
-        int[] keys = { NativeMethods.VK_CONTROL, NativeMethods.VK_MENU, NativeMethods.VK_SHIFT, NativeMethods.VK_LWIN, NativeMethods.VK_RWIN };
         var sw = Stopwatch.StartNew();
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             bool held = false;
-            foreach (var k in keys)
+            for (int vk = 0x08; vk <= 0xFE; vk++)
             {
-                if ((NativeMethods.GetAsyncKeyState(k) & 0x8000) != 0) { held = true; break; }
+                if ((NativeMethods.GetAsyncKeyState((byte)vk) & 0x8000) != 0) { held = true; break; }
             }
             if (!held) return true;
             if (sw.ElapsedMilliseconds >= timeoutMs) return false;
             try { Thread.Sleep(15); } catch { return false; }
         }
+    }
+
+    public static bool IsTerminalProcess(string? processName)
+    {
+        var name = (processName ?? "").Trim();
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        return name.Length > 0 && TerminalProcesses.Contains(name);
+    }
+
+    public static bool IsTerminalForeground()
+    {
+        try
+        {
+            var hwnd = NativeMethods.GetForegroundWindow();
+            if (hwnd == IntPtr.Zero) return false;
+            NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == 0) return false;
+            using var p = Process.GetProcessById((int)pid);
+            return IsTerminalProcess(p.ProcessName);
+        }
+        catch { return false; }
     }
 
     private static bool SendCtrlC()

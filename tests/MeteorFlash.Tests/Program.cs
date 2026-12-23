@@ -118,6 +118,9 @@ internal static class Program
         Check(PdfViewerDetector.IsPdfViewer("SumatraPDF", "document - SumatraPDF", "SUMATRA_PDF_FRAME"), "sumatrapdf detected");
         Check(!PdfViewerDetector.IsPdfViewer("msedge", "GitHub - Microsoft Edge", "Chrome_WidgetWin_1"), "normal web page not pdf");
         Check(!PdfViewerDetector.IsPdfViewer("notepad", "notes.txt - Notepad", "Notepad"), "notepad not pdf");
+        Check(ClipboardCopyFallback.IsTerminalProcess("WindowsTerminal"), "Windows Terminal detected");
+        Check(ClipboardCopyFallback.IsTerminalProcess("pwsh.exe"), "pwsh detected as terminal");
+        Check(!ClipboardCopyFallback.IsTerminalProcess("msedge"), "edge is not terminal");
 
         // 经典 Edit 控件直读的类名白名单（含 WinForms/Delphi 子类；RichEdit/ComboBox 不走该路径）
         Check(Win32SelectionReader.IsEditClassName("Edit"), "edit class exact");
