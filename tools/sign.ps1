@@ -5,7 +5,7 @@ MeteorFlash 代码签名脚本（Authenticode / SHA-256）
   2) 当前用户证书存储：-Thumbprint / 环境变量 METEORFLASH_SIGN_THUMBPRINT
 
 用法：
-  pwsh -File tools\sign.ps1 -Paths dist\MeteorFlash-Setup-1.1.0.exe
+  pwsh -File tools\sign.ps1 -Paths dist\MeteorFlash-Setup-1.1.1.exe
   $env:METEORFLASH_SIGN_PFX = "C:\secure\codesign.pfx"
   $env:METEORFLASH_SIGN_PFX_PASSWORD = "..."
   pwsh -File tools\build-installer.ps1 -Variant all -Sign

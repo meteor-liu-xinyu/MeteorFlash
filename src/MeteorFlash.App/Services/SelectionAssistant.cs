@@ -136,8 +136,11 @@ public sealed class SelectionAssistant : IDisposable
                 // 默认只走无副作用的安全读取（UIA TextPattern / Win32 Edit 消息）；
                 // 用户显式开启兼容模式后，安全读取失败时才允许受控 Ctrl+C 兜底（仍受 SelectionGuard 与排除进程约束）
                 var settings = _settings();
+                var allowClipboard = settings.SelectionCompatibilityMode ||
+                    (settings.SelectionPreferClipboardForPdf && PdfViewerDetector.IsPdfViewerForeground());
                 text = await SelectionReader.ReadSelectedTextAsync(cts.Token, settings.SelectionExcludeProcesses,
-                    new System.Drawing.Point(x, y), allowCopyFallback: settings.SelectionCompatibilityMode).ConfigureAwait(false);
+                    new System.Drawing.Point(x, y), allowCopyFallback: allowClipboard,
+                    preferPdfClipboard: settings.SelectionPreferClipboardForPdf).ConfigureAwait(false);
             }
             catch { text = ""; }
             Rectangle? selRect = null;

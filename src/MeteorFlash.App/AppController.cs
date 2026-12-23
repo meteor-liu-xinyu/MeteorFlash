@@ -107,7 +107,8 @@ public sealed class AppController : ApplicationContext, IPanelHost
         try
         {
             // 热键是用户显式触发：安全读取（UIA / Win32 Edit 消息）失败时允许一次受控 Ctrl+C 兜底
-            text = await SelectionReader.ReadSelectedTextAsync(excludedProcesses: Settings.SelectionExcludeProcesses, point: anchor, allowCopyFallback: true);
+            text = await SelectionReader.ReadSelectedTextAsync(excludedProcesses: Settings.SelectionExcludeProcesses, point: anchor,
+                allowCopyFallback: true, preferPdfClipboard: Settings.SelectionPreferClipboardForPdf);
         }
         catch (Exception ex)
         {

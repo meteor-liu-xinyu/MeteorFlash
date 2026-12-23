@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions use [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-23
+
+### Fixed
+
+- PDF viewer selection extraction: some PDF readers (notably documents compiled by LaTeX) return text with a character/offset mismatch from UI Automation `TextPattern` even though manual Ctrl+C copies the correct selection. Selection from PDF viewer windows now prefers the guarded clipboard Ctrl+C path, which copies the actual selection, backs up and restores the clipboard, and still refuses screenshot/annotation tools and excluded processes. This applies to both the global hotkey and the selection assistant.
+- Added a new setting **Settings → Selection assistant → Prefer clipboard for PDFs**, enabled by default. It can be turned off to return to pure UI Automation reading.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
@@ -35,5 +42,6 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Initial public release: pot-style translation panel, selection assistant, global hotkey, keyless online services, official API services with quota protection, OpenAI-compatible endpoint, ECDICT offline dictionary, OPUS-MT ONNX en↔zh offline translation, tray, single instance, auto-start, Chinese/English UI and per-user installer.
 
+[1.1.1]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v0.1.0...v1.1.0
 [0.1.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/releases/tag/v0.1.0

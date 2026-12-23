@@ -848,6 +848,9 @@ public sealed class ConfigForm : Form
         card.AddRow("取词兼容模式",
             "默认关闭。某些 Electron / Qt 应用和终端不暴露 UI Automation 选区，开启后安全读取失败时会受控模拟一次 Ctrl+C（先备份并随后还原剪贴板）；截图、标注工具和排除的进程始终不会触发。",
             MakeToggle(_draft.SelectionCompatibilityMode, v => _draft.SelectionCompatibilityMode = v));
+        card.AddRow("PDF 优先使用剪贴板取词",
+            "部分 PDF 阅读器（尤其是 LaTeX 编译的 PDF）的 UI Automation 选区文本会偏移。开启后在 PDF 阅读器中优先通过受控 Ctrl+C 读取实际选中内容（备份并还原剪贴板）；截图、标注工具和排除的进程仍不会触发。",
+            MakeToggle(_draft.SelectionPreferClipboardForPdf, v => _draft.SelectionPreferClipboardForPdf = v));
         _excludeField = MakeInput(string.Join(", ", _draft.SelectionExcludeProcesses), 340);
         _excludeField.Inner.TextChanged += (_, _) => { _draft.SelectionExcludeProcesses = SplitProcesses(_excludeField.Text); MarkChanged(); };
         card.AddRow("排除的进程", "在这些程序中不读取选区，用逗号分隔。", _excludeField);

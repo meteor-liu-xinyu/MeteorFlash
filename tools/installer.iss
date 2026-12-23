@@ -1,14 +1,14 @@
 ; MeteorFlash Inno Setup 6 安装脚本（按用户安装，免管理员权限）
 ; 由 tools\build-installer.ps1 调用，也可直接用 ISCC 编译：
-;   ISCC.exe /dMyAppVersion=1.1.0 /dMyAppVersion4=1.1.0.0 installer.iss
+;   ISCC.exe /dMyAppVersion=1.1.1 /dMyAppVersion4=1.1.1.0 installer.iss
 ; 安装范围：当前用户（%LOCALAPPDATA%\Programs\MeteorFlash），
 ; 控制面板「程序和功能」中显示卸载项（写入 HKCU Uninstall），卸载时自动清理。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.1.0"
+  #define MyAppVersion "1.1.1"
 #endif
 #ifndef MyAppVersion4
-  #define MyAppVersion4 "1.1.0.0"
+  #define MyAppVersion4 "1.1.1.0"
 #endif
 #ifndef StageDir
   #define StageDir "..\publish\MeteorFlash-win-x64"

@@ -24,7 +24,7 @@ Windows 专用的轻量翻译工具：**pot 风格的翻译面板** + **Manggo �
 | 在线服务（官方 API，需 Key） | 火山引擎机器翻译（AK/SK 签名，每月免费 200 万字符）、小牛翻译（APPID + API-KEY，每日赠 100 积分 ≈ 20 万字符）、百度翻译（APPID + 密钥，标准版 5 万字符/月，个人认证后 100 万字符/月）。设置 → 服务设置里**列表只负责开关**，点击条目进入二级配置页填凭据与额度上限；默认关闭。**凭据使用 Windows DPAPI 按当前用户加密保存在本机 `settings.json`**，换 Windows 用户或换机后需重新填写。**本机额度保护**：按官方文档默认上限在本地累计输入字符（火山/百度按月、小牛按日，跨期自动清零），达到上限后直接跳过该服务不发请求，可在配置页修改上限（0 为不限制、留空恢复默认）。 |
 | OpenAI 兼容 | 任意 Chat Completions 接口（OpenAI / DeepSeek / OneAPI / Ollama 等），支持 SSE 流式解析；在服务列表点击「OpenAI 兼容」进入二级配置页填写 BaseUrl / Key / 模型，API Key 同样 DPAPI 加密。 |
 | 离线翻译 `local` | 英→中单词/短语查 **ECDICT**（SQLite 只读，按需下载，MIT）；整句走 `OfflineHost` 的 **OPUS-MT（MarianMT）ONNX int8**（en↔zh）。优先使用带 KV cache 的 **merged decoder**，每步只算新 token；质量档可选快速（贪心）/ 均衡（beam=2）/ 高质量（beam=4），旧版非缓存 decoder 自动回退。 |
-| 划词助手 | 低级鼠标钩子（`WH_MOUSE_LL`）+ 手势判定（拖选 / 双击 / Shift+点击扩展选区）→ 默认仅用无副作用方式读选区：UI Automation `TextPattern` 直读 + 经典 Win32 `Edit` 控件消息直读（`EM_GETSEL` + `WM_GETTEXT`，密码框拒绝），不模拟按键、不读写剪贴板 → 选区旁弹出 32×32 单按钮无激活工具条（`WS_EX_NOACTIVATE`，不抢焦点）→ 点击后进入面板翻译。可选**取词兼容模式**（默认关闭）：安全读取失败时受控模拟一次 Ctrl+C 并备份/还原剪贴板，仍受截图工具与排除进程保护，用于兼容 Electron / Qt / 终端等不暴露选区的应用。 |
+| 划词助手 | 低级鼠标钩子（`WH_MOUSE_LL`）+ 手势判定（拖选 / 双击 / Shift+点击扩展选区）→ 默认用无副作用方式读选区：UI Automation `TextPattern` 直读 + 经典 Win32 `Edit` 控件消息直读（`EM_GETSEL` + `WM_GETTEXT`，密码框拒绝）→ 选区旁弹出 32×32 单按钮无激活工具条（`WS_EX_NOACTIVATE`，不抢焦点）→ 点击后进入面板翻译。可选**取词兼容模式**（默认关闭）：安全读取失败时受控模拟一次 Ctrl+C 并备份/还原剪贴板，用于兼容 Electron / Qt / 终端等应用；**PDF 优先使用剪贴板取词**默认开启，修复部分 PDF 阅读器（尤其 LaTeX 编译的 PDF）UI Automation 选区文本偏移的问题，关闭后可恢复纯安全读取。两者均受截图工具与排除进程保护。 |
 | 其它 | 托盘、单实例（重复启动唤醒已有实例）、开机自启、设置窗（通用 / 服务 / 划词助手 / 离线翻译 / 快捷键 / 关于）、中英界面、日志滚动文件。安装包分**完整离线版**（内置模型 + 精简词典）与**轻量在线版**（不含离线资源，体积小）。 |
 
 **不做**：截图/OCR、TTS、生词本、剪贴板监听、WebDAV、HTTP 外部接口、自动更新、`.potext` 插件系统。
@@ -118,7 +118,7 @@ powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1 -Variant all
 
 - API Key / Secret Key 在写入 `settings.json` 前使用 Windows DPAPI（当前用户范围）加密，界面输入框默认掩码显示；旧版明文配置首次启动自动迁移为密文。换 Windows 用户或换机后凭据无法解密，需要重新填写。
 - 翻译缓存仅存在于当前进程内存，不写磁盘、不上传；可在设置 → 常规设置中关闭。
-- 划词助手默认只做无副作用读取；兼容模式默认关闭，开启后才会在安全读取失败时模拟 Ctrl+C，且始终受截图/标注工具识别与排除进程列表约束。
+- 划词助手默认只做无副作用读取；兼容模式默认关闭，开启后才会在安全读取失败时模拟 Ctrl+C。PDF 阅读器默认优先使用受控 Ctrl+C（可在「划词助手」中关闭），以规避 LaTeX PDF 的 UI Automation 选区文本偏移；所有路径始终受截图/标注工具识别与排除进程列表约束。
 
 ## 离线引擎
 
@@ -132,7 +132,7 @@ powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1 -Variant all
 - 三家需 Key 的官方 API 已按各自官方文档实现：百度通用翻译 API（MD5 签名）、小牛翻译 v2 文本翻译（参数 ASCII 排序 + MD5 权限串）、火山引擎机器翻译 `TranslateText`（火山 OpenAPI V4 HMAC-SHA256 签名，区域 `cn-north-1`）。已用假凭据实测三家端点可达且错误响应能被正确解析（百度 52003、小牛 20001、火山 `ResponseMetadata.Error`），**尚未用真实凭据做端到端翻译验证**。
 - 离线模型体积：`encoder_model_quantized` 50.4MB + `decoder_model_merged_quantized` 184.3MB + tokenizer 6.1MB ≈ **241MB / 方向**，双向约 **482MB**；完整离线版安装包只携带 merged decoder，非缓存旧 decoder 仅在开发目录存在时用于回退。
 - 离线翻译默认贪心解码以优先延迟；可在设置中切到 beam=2 / 4 提升质量。短问候语在贪心模式下仍可能出现生硬译文（如 "Hello, world!"），beam 模式通常更稳。
-- 取词分两层：**划词助手（拖选/双击）默认只走无副作用读取**——UI Automation `TextPattern`（向上 6 层 + 有界向下 3 层）与经典 Win32 `Edit` 控件消息直读，全程不模拟按键、不碰剪贴板，因此不会在截图工具里触发「Ctrl+C 复制并退出」；未暴露 `TextPattern` 的应用（部分 Electron/Qt 应用、终端等）默认不会自动取词，可手动复制后粘贴进面板、用热键，或在设置中开启「取词兼容模式」（受控 Ctrl+C 兜底，仍受截图/标注工具与排除进程保护）。**热键取词**始终先走安全读取，失败时才允许受控兜底。
+- 取词分两层：**划词助手（拖选/双击）默认走无副作用读取**——UI Automation `TextPattern`（向上 6 层 + 有界向下 3 层）与经典 Win32 `Edit` 控件消息直读；未暴露 `TextPattern` 的应用（部分 Electron/Qt 应用、终端等）可手动复制后粘贴进面板、用热键，或在设置中开启「取词兼容模式」。**PDF 阅读器**（Edge / Chrome / WPS 等标题含 `.pdf` 的窗口，Adobe Acrobat / SumatraPDF / Foxit / PDF-XChange / Nitro / PDFgear / UPDF 等进程）默认优先使用受控 Ctrl+C，因为部分 PDF（尤其 LaTeX 编译）的 `TextPattern` 选区文本会偏移；可在「划词助手」中关闭「PDF 优先使用剪贴板取词」。受控 Ctrl+C 始终先备份剪贴板、读回后立即还原，并受截图/标注工具与排除进程保护。**热键取词**同样按此策略：PDF 优先剪贴板，其它应用先安全读取，失败时才受控兜底。
 - ECDICT 下载会依次尝试 GitHub Release 与两个加速镜像（gh-proxy.com、ghfast.top）；本机实测镜像可连但速度较慢，完整 206MB 下载未跑完，代码用模拟 stardict.db 验证了查询/变形回查/换行解析。若下载不便，可自行下载 `ecdict-sqlite-28.zip` 解压出 `stardict.db` 放到程序目录的 `dict/` 下。
 - 设置窗为 pot 风格自绘实现（左侧 Logo + 导航，右侧圆角卡片设置行，NextUI 风开关 / 输入框 / 下拉 / 快捷键录入，自绘细滚动条）。真实桌面交互（下拉、主题切换、滚轮）仍建议手动过一遍。
 

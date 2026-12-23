@@ -9,19 +9,21 @@ namespace MeteorFlash.App.Services;
 /// 取词：优先用无副作用的读取方式，读不到时按调用方授权决定是否兜底模拟 Ctrl+C。
 ///  - 安全读取：UI Automation TextPattern 读选区 → 经典 Win32 Edit 控件消息直读（EM_GETSEL + WM_GETTEXT）。
 ///    全程不模拟按键、不读写剪贴板。
-///  - 兜底模拟 Ctrl+C：仅当 allowCopyFallback = true（热键触发取词，或用户显式开启划词兼容模式）
-///    且前台通过 SelectionGuard 时，由 ClipboardCopyFallback 备份剪贴板 → 发一次 Ctrl+C → 读回 → 还原。
+///  - 兜底模拟 Ctrl+C：仅当 allowCopyFallback = true（热键触发取词、用户显式开启划词兼容模式，
+///    或 PDF 阅读器下启用「PDF 优先剪贴板取词」）且前台通过 SelectionGuard 时，
+///    由 ClipboardCopyFallback 备份剪贴板 → 发一次 Ctrl+C → 读回 → 还原。
+///  - PDF 阅读器：部分阅读器/LaTeX PDF 的 TextPattern 选区文本会偏移，启用剪贴板兜底时优先使用剪贴板文本。
 /// 前台为截图 / 标注类窗口或无边框置顶覆盖层时由 SelectionGuard 拦截，直接返回空。
 /// </summary>
 public static class SelectionReader
 {
     public static Task<string> ReadSelectedTextAsync(CancellationToken ct = default, string[]? excludedProcesses = null,
-        Point? point = null, bool allowCopyFallback = false)
+        Point? point = null, bool allowCopyFallback = false, bool preferPdfClipboard = true)
     {
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
-            try { tcs.TrySetResult(ReadCore(ct, excludedProcesses, point, allowCopyFallback)); }
+            try { tcs.TrySetResult(ReadCore(ct, excludedProcesses, point, allowCopyFallback, preferPdfClipboard)); }
             catch (Exception ex) { tcs.TrySetException(ex); }
         })
         {
@@ -33,13 +35,21 @@ public static class SelectionReader
         return tcs.Task.WaitAsync(ct);
     }
 
-    private static string ReadCore(CancellationToken ct, string[]? excludedProcesses, Point? point, bool allowCopyFallback)
+    private static string ReadCore(CancellationToken ct, string[]? excludedProcesses, Point? point, bool allowCopyFallback,
+        bool preferPdfClipboard)
     {
         if (ct.IsCancellationRequested) return "";
         // 截图 / 标注窗口、无边框置顶覆盖层：不取词也不弹工具条，更不会发键
         if (!SelectionGuard.IsSafeForeground(excludedProcesses)) return "";
         try
         {
+            // PDF 阅读器（尤其 LaTeX 编译的 PDF）的 UIA 选区文本可能整体偏移：
+            // 此时剪贴板 Ctrl+C 才是用户实际选中的内容，允许兜底时优先走剪贴板。
+            if (allowCopyFallback && preferPdfClipboard && PdfViewerDetector.IsPdfViewerForeground())
+            {
+                var pdfCopied = Normalize(ClipboardCopyFallback.TryRead(ct, excludedProcesses));
+                if (pdfCopied.Length > 0) return pdfCopied;
+            }
             var text = Normalize(ReadSelectionText(point, ct));
             if (text.Length > 0) return text;
             if (!allowCopyFallback) return "";

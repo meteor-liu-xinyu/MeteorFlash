@@ -83,6 +83,11 @@ public sealed class AppSettings
     /// 仅对通过了 SelectionGuard 的前台窗口生效，失败时不会触发截图等敏感程序。
     /// </summary>
     public bool SelectionCompatibilityMode { get; set; }
+    /// <summary>
+    /// PDF 阅读器优先使用受控 Ctrl+C 取词（默认开启）。部分阅读器读取 LaTeX PDF 时
+    /// UI Automation TextPattern 的选区文本会偏移，剪贴板复制才是实际选中的内容。
+    /// </summary>
+    public bool SelectionPreferClipboardForPdf { get; set; } = true;
     public string[] SelectionExcludeProcesses { get; set; } =
     {
         "MeteorFlash", "MeteorFlash.App", "keepass", "1Password", "Bitwarden", "KeePassXC"

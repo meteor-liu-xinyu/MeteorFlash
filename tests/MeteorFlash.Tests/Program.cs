@@ -110,6 +110,14 @@ internal static class Program
         Check(SelectionGuard.IsExcluded("MeteorFlash", "", null), "own process excluded");
         Check(SelectionGuard.IsExcluded("pixpin", "", null), "pixpin excluded case-insensitive");
         Check(!SelectionGuard.IsSafeWindow(IntPtr.Zero, null), "zero foreground window fails closed");
+        // PDF 阅读器识别：已知阅读器 / 窗口标题含 .pdf 的浏览器或 WPS 走剪贴板优先路径
+        Check(PdfViewerDetector.IsPdfViewer("msedge", "paper.pdf - Microsoft Edge", "Chrome_WidgetWin_1"), "edge pdf detected");
+        Check(PdfViewerDetector.IsPdfViewer("chrome", "paper.pdf - Google Chrome", "Chrome_WidgetWin_1"), "chrome pdf detected");
+        Check(PdfViewerDetector.IsPdfViewer("wps", "paper.pdf - WPS Office", "WPSFrame"), "wps pdf detected");
+        Check(PdfViewerDetector.IsPdfViewer("AcroRd32", "document - Adobe Acrobat Reader", "AcrobatSDIWindow"), "acrobat detected");
+        Check(PdfViewerDetector.IsPdfViewer("SumatraPDF", "document - SumatraPDF", "SUMATRA_PDF_FRAME"), "sumatrapdf detected");
+        Check(!PdfViewerDetector.IsPdfViewer("msedge", "GitHub - Microsoft Edge", "Chrome_WidgetWin_1"), "normal web page not pdf");
+        Check(!PdfViewerDetector.IsPdfViewer("notepad", "notes.txt - Notepad", "Notepad"), "notepad not pdf");
 
         // 经典 Edit 控件直读的类名白名单（含 WinForms/Delphi 子类；RichEdit/ComboBox 不走该路径）
         Check(Win32SelectionReader.IsEditClassName("Edit"), "edit class exact");
@@ -167,6 +175,7 @@ internal static class Program
         store.Current.EnableTranslationCache = false;
         store.Current.OfflineBeamSize = 3;
         store.Current.SelectionCompatibilityMode = true;
+        store.Current.SelectionPreferClipboardForPdf = false;
         store.Current.HideSource = true;
         store.Current.HideLanguageBar = true;
         store.Current.RememberPosition = true;
@@ -188,6 +197,7 @@ internal static class Program
         Check(!store2.Current.EnableTranslationCache, "persist cache toggle");
         Eq(store2.Current.OfflineBeamSize, 2, "beam size normalized to 2");
         Check(store2.Current.SelectionCompatibilityMode, "persist selection compatibility mode");
+        Check(!store2.Current.SelectionPreferClipboardForPdf, "persist pdf clipboard preference");
         Check(store2.Current.RememberPosition && store2.Current.LastPanelX == 321 && store2.Current.LastPanelY == 123,
             "persist panel position");
         Check(store2.Current.PanelOpacity == 75 && store2.Current.SettingsOpacity == 90, "persist panel opacity");

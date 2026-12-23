@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
     <!-- 单一版本号来源：csproj / 安装包 / 关于页都从这里读取 -->
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
-    <InformationalVersion>1.1.0</InformationalVersion>
+    <Version>1.1.1</Version>
+    <AssemblyVersion>1.1.1.0</AssemblyVersion>
+    <FileVersion>1.1.1.0</FileVersion>
+    <InformationalVersion>1.1.1</InformationalVersion>
   </PropertyGroup>
 </Project>
