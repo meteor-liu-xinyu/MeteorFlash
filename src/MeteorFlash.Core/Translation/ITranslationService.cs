@@ -26,14 +26,14 @@ internal static class ServiceUtil
     public static ServiceResult Ok(TranslationContext ctx, string text, Stopwatch sw) => new()
     {
         ServiceId = ctx.Config.Id,
-        ServiceName = ServiceCatalog.DisplayName(ctx.Config.Id),
+        ServiceName = ServiceCatalog.DisplayName(ctx.Config),
         Status = ResultStatus.Success,
         Text = text,
         ElapsedMs = sw.ElapsedMilliseconds,
     };
 
     public static ServiceResult Fail(TranslationContext ctx, string message, Stopwatch? sw = null) =>
-        ServiceResult.Fail(ctx.Config.Id, ServiceCatalog.DisplayName(ctx.Config.Id), message, sw?.ElapsedMilliseconds ?? 0);
+        ServiceResult.Fail(ctx.Config.Id, ServiceCatalog.DisplayName(ctx.Config), message, sw?.ElapsedMilliseconds ?? 0);
 
     public static string Short(string? s, int max = 160)
     {

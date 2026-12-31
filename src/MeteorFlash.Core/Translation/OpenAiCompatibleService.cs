@@ -8,8 +8,18 @@ namespace MeteorFlash.Core.Translation;
 /// <summary>OpenAI 兼容的 Chat Completions 服务（支持 SSE 流式；Ollama / DeepSeek / OneAPI 等均可）。</summary>
 public sealed class OpenAiCompatibleService : ITranslationService
 {
-    public string Id => ServiceCatalog.OpenAi;
-    public string Name => "OpenAI 兼容";
+    private readonly string _id;
+    private readonly string _name;
+
+    /// <summary>内置的 OpenAI 兼容服务；自定义服务传入各自的 Id 与显示名称。</summary>
+    public OpenAiCompatibleService(string? id = null, string? name = null)
+    {
+        _id = string.IsNullOrWhiteSpace(id) ? ServiceCatalog.OpenAi : id;
+        _name = string.IsNullOrWhiteSpace(name) ? "OpenAI 兼容" : name;
+    }
+
+    public string Id => _id;
+    public string Name => _name;
 
     public async Task<ServiceResult> TranslateAsync(TranslationContext ctx, CancellationToken ct)
     {

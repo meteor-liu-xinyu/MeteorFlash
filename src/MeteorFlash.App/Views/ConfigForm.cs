@@ -28,6 +28,8 @@ public sealed class ConfigForm : Form
     private string _page = "general";
     // 服务设置二级页：非空时显示该服务的凭据 / 额度配置页
     private string? _detailServiceId;
+    // 服务管理二级页："builtin" 内置服务 / "custom" 自定义服务
+    private string? _managerKind;
     private int _hoverNav = -1;
     private bool _hoverClose;
     private bool _layouting;
@@ -109,7 +111,7 @@ public sealed class ConfigForm : Form
             _layoutDpi = DeviceDpi;
             MinimumSize = new Size((int)Math.Round(760 * S), (int)Math.Round(540 * S));
             ApplyChrome();
-            ShowPage(_page, _detailServiceId);
+            ShowPage(_page, _detailServiceId, _managerKind);
             LayoutChrome();
         };
 
@@ -166,7 +168,7 @@ public sealed class ConfigForm : Form
             MinimumSize = new Size((int)Math.Round(760 * s), (int)Math.Round(540 * s));
             ClientSize = new Size((int)Math.Round(BaseW * s), (int)Math.Round(BaseH * s));
             ApplyChrome();
-            ShowPage(_page, _detailServiceId);
+            ShowPage(_page, _detailServiceId, _managerKind);
             LayoutChrome();
         }
     }
@@ -342,10 +344,21 @@ public sealed class ConfigForm : Form
             Draw.Text(g, _navNames[i], 14.5f, cur ? p.Fg : p.Dim, NavX + 52f, ny + (NavItemH - 19f) / 2f, cur);
         }
 
-        // 标题栏（二级配置页附带服务名）
+        // 标题栏（二级配置页附带服务名 / 服务管理页附带分类）
         int idx = Array.IndexOf(_navKeys, _page);
         string title = idx >= 0 ? _navNames[idx] : "";
-        if (idx >= 0 && _detailServiceId != null) title += " / " + ServiceCatalog.DisplayName(_detailServiceId);
+        if (idx >= 0 && _detailServiceId != null)
+        {
+            var detailCfg = _draft.Find(_detailServiceId);
+            if (detailCfg?.IsCustom == true)
+                title += " / 自定义服务 / " + ServiceCatalog.DisplayName(detailCfg);
+            else
+                title += " / " + (detailCfg != null ? ServiceCatalog.DisplayName(detailCfg) : ServiceCatalog.DisplayName(_detailServiceId));
+        }
+        else if (idx >= 0 && _managerKind != null)
+        {
+            title += " / 服务管理 / " + (_managerKind == "builtin" ? "内置服务" : "自定义服务");
+        }
         Draw.Text(g, title, 17f, p.Fg, SidebarW + 24f, (HeaderH - 22f) / 2f, true);
 
         // 分隔线
@@ -473,7 +486,8 @@ public sealed class ConfigForm : Form
         if (i >= 0)
         {
             // 服务设置二级页时点击「服务设置」返回列表
-            if (_navKeys[i] != _page || (_navKeys[i] == "services" && _detailServiceId != null)) ShowPage(_navKeys[i]);
+            if (_navKeys[i] != _page || (_navKeys[i] == "services" && (_detailServiceId != null || _managerKind != null)))
+                ShowPage(_navKeys[i]);
             return;
         }
         if (IsDragAt(lx, ly, i))
@@ -497,7 +511,7 @@ public sealed class ConfigForm : Form
         CopyDraft();
         ThemeManager.Apply(_host.Settings.Theme);
         ApplyChrome();
-        ShowPage(_page, _detailServiceId);
+        ShowPage(_page, _detailServiceId, _managerKind);
         Show();
         Activate();
         BringToFront();
@@ -507,14 +521,18 @@ public sealed class ConfigForm : Form
 
     internal void ShowServiceDetailForTest(string id) => ShowPage("services", id);
 
+    internal void ShowServiceManagerForTest(string kind) => ShowPage("services", null, kind);
+
     internal void ScrollPageForTest(int notches) => _pageHost.ScrollByWheel(notches * 120);
 
     // ---------------- 页面构建 ----------------
 
-    private void ShowPage(string key, string? detail = null)
+    private void ShowPage(string key, string? detail = null, string? manager = null, bool keepScroll = false)
     {
         _page = key;
         _detailServiceId = key == "services" ? detail : null;
+        _managerKind = key == "services" && detail == null ? manager : null;
+        int kept = keepScroll ? _scrollOffset : 0;
         _pageHost.SuspendLayout();
         foreach (Control c in _pageHost.Controls.Cast<Control>().ToArray()) c.Dispose();
         _cards.Clear();
@@ -533,6 +551,8 @@ public sealed class ConfigForm : Form
             case "general": BuildGeneral(); break;
             case "services":
                 if (_detailServiceId != null) BuildServiceDetail(_detailServiceId);
+                else if (_managerKind == "builtin") BuildServiceManagerBuiltin();
+                else if (_managerKind == "custom") BuildServiceManagerCustom();
                 else BuildServices();
                 break;
             case "selection": BuildSelection(); break;
@@ -542,6 +562,11 @@ public sealed class ConfigForm : Form
         }
         _pageHost.ResumeLayout(false);
         LayoutPage();
+        if (keepScroll && kept > 0)
+        {
+            _scrollOffset = kept;
+            LayoutPage();
+        }
         Invalidate();
     }
 
@@ -643,7 +668,7 @@ public sealed class ConfigForm : Form
             {
                 ThemeManager.Apply(_draft.Theme);
                 ApplyChrome();
-                ShowPage(_page, _detailServiceId);
+                ShowPage(_page, _detailServiceId, _managerKind);
             }));
         });
         card.AddRow("外观主题", "跟随系统时随 Windows 应用主题自动切换深色 / 浅色。", theme);
@@ -688,21 +713,34 @@ public sealed class ConfigForm : Form
             MakeToggle(_draft.AutoStart, v => _draft.AutoStart = v));
     }
 
-    /// <summary>需要独立配置页（凭据 / 额度）的服务；其余服务只有开关。</summary>
-    private static bool IsConfigurableService(string id) =>
-        id is ServiceCatalog.VolcMt or ServiceCatalog.Niutrans or ServiceCatalog.Baidu or ServiceCatalog.OpenAi;
+    /// <summary>需要独立配置页（凭据 / 额度 / 自定义配置）的服务；其余服务只有开关。</summary>
+    private static bool IsConfigurableService(ServiceConfig cfg) =>
+        cfg.IsCustom || cfg.Id is ServiceCatalog.VolcMt or ServiceCatalog.Niutrans or ServiceCatalog.Baidu or ServiceCatalog.OpenAi;
 
-    private static bool HasCredentials(ServiceConfig cfg) => cfg.Id switch
+    private static bool HasCredentials(ServiceConfig cfg) => ServiceCatalog.HasRequiredConfig(cfg);
+
+    private static string BuiltinServiceDesc(string id) => id switch
     {
-        ServiceCatalog.VolcMt or ServiceCatalog.Niutrans or ServiceCatalog.Baidu =>
-            cfg.ApiKey.Trim().Length > 0 && cfg.SecretKey.Trim().Length > 0,
-        ServiceCatalog.OpenAi => cfg.BaseUrl.Trim().Length > 0 && cfg.Model.Trim().Length > 0,
-        _ => true,
+        ServiceCatalog.Local => "离线词典（ECDICT）+ 离线整句翻译，断网可用",
+        ServiceCatalog.Volcengine => "免配置接口，国内直连，速度最快",
+        ServiceCatalog.Tencent => "免配置接口（腾讯翻译君）",
+        ServiceCatalog.Caiyun => "免配置接口，偏意译",
+        ServiceCatalog.Papago => "免配置接口，韩语 / 小语种强项，略慢",
+        ServiceCatalog.VolcMt => "火山引擎机器翻译官方 API，需 Access Key ID / Secret Access Key，每月 200 万字符免费额度",
+        ServiceCatalog.Niutrans => "小牛翻译官方 API，需 APP ID / API Key，每日约 20 万字符免费额度",
+        ServiceCatalog.Baidu => "百度翻译官方 API，需 APP ID / 密钥，每月 5 万字符免费额度",
+        ServiceCatalog.OpenAi => "任意 OpenAI Chat Completions 兼容接口，需 BaseUrl / 模型（API Key 可选）",
+        _ => "",
     };
 
     /// <summary>服务列表里的副标题：可配置服务显示凭据与额度状态。</summary>
     private static string ServiceRowDesc(ServiceConfig cfg, DateTimeOffset now)
     {
+        if (cfg.IsCustom)
+        {
+            string model = string.IsNullOrWhiteSpace(cfg.Model) ? "未填写模型" : cfg.Model.Trim();
+            return (HasCredentials(cfg) ? "" : "未完成配置 · ") + model + " · 点击配置";
+        }
         if (ServiceQuota.IsTracking(cfg))
         {
             ServiceQuota.Refresh(cfg, now);
@@ -714,15 +752,7 @@ public sealed class ConfigForm : Form
         }
         if (cfg.Id == ServiceCatalog.OpenAi)
             return (HasCredentials(cfg) ? "已配置" : "未配置 BaseUrl / 模型") + " · 点击配置";
-        return cfg.Id switch
-        {
-            ServiceCatalog.Local => "离线词典（ECDICT）+ 离线整句翻译，断网可用",
-            ServiceCatalog.Volcengine => "免配置接口，国内直连，速度最快",
-            ServiceCatalog.Tencent => "免配置接口（腾讯翻译君）",
-            ServiceCatalog.Caiyun => "免配置接口，偏意译",
-            ServiceCatalog.Papago => "免配置接口，韩语 / 小语种强项，略慢",
-            _ => "",
-        };
+        return BuiltinServiceDesc(cfg.Id);
     }
 
     private static readonly string[] ServiceOrder =
@@ -740,23 +770,181 @@ public sealed class ConfigForm : Form
 
     private void BuildServices()
     {
-        var list = AddCard(new ServiceListCard());
+        var added = _draft.Services.Where(s => s.Added).OrderBy(ServiceOrderIndex).ToList();
         var now = DateTimeOffset.Now;
-        foreach (var cfg in _draft.Services.OrderBy(ServiceOrderIndex))
+        if (added.Count == 0)
         {
-            var captured = cfg;
-            bool configurable = IsConfigurableService(cfg.Id);
-            var item = new ServiceItemPanel(ServiceCatalog.DisplayName(cfg.Id), ServiceRowDesc(cfg, now), cfg.Enabled, configurable);
-            item.Switch.CheckedChanged += (_, _) => { captured.Enabled = item.Switch.Checked; MarkChanged(); };
-            if (configurable)
-                item.Activated += (_, _) => BeginInvoke(new Action(() => ShowPage("services", captured.Id)));
-            list.AddItem(item);
+            var empty = AddCard(new SettingsCard());
+            empty.AddRow("服务列表为空", "当前没有添加到列表的服务。点击下方「内置服务」或「自定义服务」添加。", null);
         }
+        else
+        {
+            var list = AddCard(new ServiceListCard());
+            foreach (var cfg in added)
+            {
+                var captured = cfg;
+                bool configurable = IsConfigurableService(cfg);
+                var item = new ServiceItemPanel(ServiceCatalog.DisplayName(cfg), ServiceRowDesc(cfg, now), cfg.Enabled, configurable);
+                item.Switch.CheckedChanged += (_, _) => { captured.Enabled = item.Switch.Checked; MarkChanged(); };
+                if (configurable)
+                    item.Activated += (_, _) => BeginInvoke(new Action(() => ShowPage("services", captured.Id)));
+                list.AddItem(item);
+            }
+        }
+
+        // 页面底部常驻入口：内置服务 / 自定义服务
+        var manage = AddCard(new SettingsCard());
+        var buttons = new Panel
+        {
+            BackColor = ThemeManager.Current.Card1,
+            Size = new Size((int)Math.Round(228 * S), (int)Math.Round(36 * S)),
+        };
+        var builtinBtn = MakePill("内置服务", PillButton.Kind.Bordered, 108, 36,
+            (_, _) => BeginInvoke(new Action(() => ShowPage("services", null, "builtin"))));
+        var customBtn = MakePill("自定义服务", PillButton.Kind.Bordered, 108, 36,
+            (_, _) => BeginInvoke(new Action(() => ShowPage("services", null, "custom"))));
+        builtinBtn.BackColor = ThemeManager.Current.Card1;
+        customBtn.BackColor = ThemeManager.Current.Card1;
+        builtinBtn.Location = new Point(0, 0);
+        customBtn.Location = new Point(buttons.Width - customBtn.Width, 0);
+        buttons.Controls.Add(builtinBtn);
+        buttons.Controls.Add(customBtn);
+        manage.AddRow("服务管理", "添加或移除内置服务 / 自定义服务。", buttons);
 
         var note = AddCard(new SettingsCard());
         note.AddRow("服务列表说明",
             "列表只负责开关服务：免配置服务开启即用；需凭据的服务点击条目进入配置页，填写 API Key 与免费额度上限。" +
             "免配置接口来自社区公开接口，非官方承诺，可能随时失效；单个服务失败不影响其它结果，也不影响离线翻译。", null);
+    }
+
+    private void BuildServiceManagerBuiltin()
+    {
+        var head = AddCard(new SettingsCard());
+        head.AddRow("内置服务", "MeteorFlash 预置的内置服务。添加后显示在服务列表中；移除只隐藏条目，已填写的凭据与额度记录会保留，随时可重新添加。",
+            MakePill("← 返回列表", PillButton.Kind.Bordered, 104, 34,
+                (_, _) => BeginInvoke(new Action(() => ShowPage("services")))));
+
+        var list = AddCard(new ServiceListCard());
+        foreach (var def in ServiceCatalog.Defaults)
+        {
+            string id = def.Id;
+            var cfg = _draft.Services.FirstOrDefault(x => x.Id == id);
+            bool added = cfg?.Added == true;
+            var item = new ServiceManagePanel(
+                ServiceCatalog.DisplayName(id),
+                BuiltinServiceDesc(id) + (added ? " · 已添加" : ""),
+                added ? "移除" : "添加",
+                added ? PillButton.Kind.Bordered : PillButton.Kind.Primary);
+            item.ActionClicked += (_, _) => ToggleBuiltinService(id);
+            list.AddItem(item);
+        }
+
+        var note = AddCard(new SettingsCard());
+        note.AddRow("说明", "已具备凭据的免配置 / 已配置服务添回列表后默认启用；未配置凭据的服务添回时保持关闭，进入条目补齐凭据后再开启。", null);
+    }
+
+    private void ToggleBuiltinService(string id)
+    {
+        var cfg = _draft.Services.FirstOrDefault(x => x.Id == id && !x.IsCustom);
+        if (cfg == null)
+        {
+            cfg = ServiceCatalog.CreateDefault(id);
+            if (cfg == null) return;
+            cfg.Added = true;
+            cfg.Enabled = HasCredentials(cfg);
+            lock (_host.Store.SyncRoot) _draft.Services.Add(cfg);
+            MarkChanged();
+            BeginInvoke(new Action(() => ShowPage("services", null, "builtin", keepScroll: true)));
+            return;
+        }
+        if (cfg.Added)
+        {
+            // 已启用或已保存过配置的服务：移除前需要确认；未启用且未配置的直接移除
+            if (cfg.Enabled || ServiceCatalog.HasUserConfiguration(cfg))
+            {
+                string name = ServiceCatalog.DisplayName(id);
+                if (!ConfirmDialog.Show(FindForm(), "移除内置服务",
+                        $"「{name}」当前已启用或已保存配置。移除后将从服务列表隐藏，已填写的凭据、额度记录与其他设置都会保留，可稍后在「内置服务」中重新添加。",
+                        "移除", danger: true))
+                    return;
+            }
+            cfg.Added = false;
+            cfg.Enabled = false;
+        }
+        else
+        {
+            cfg.Added = true;
+            cfg.Enabled = HasCredentials(cfg);
+        }
+        MarkChanged();
+        BeginInvoke(new Action(() => ShowPage("services", null, "builtin", keepScroll: true)));
+    }
+
+    private void BuildServiceManagerCustom()
+    {
+        var head = AddCard(new SettingsCard());
+        head.AddRow("自定义服务", "自行添加 OpenAI Chat Completions 兼容接口（DeepSeek / 通义千问 / 硅基流动 / Ollama 等）。添加后显示在服务列表中，可在此移除。",
+            MakePill("← 返回列表", PillButton.Kind.Bordered, 104, 34,
+                (_, _) => BeginInvoke(new Action(() => ShowPage("services")))));
+
+        var addCard = AddCard(new SettingsCard());
+        addCard.AddRow("添加自定义服务", "填写名称、接口地址、API Key 与模型，保存后立即加入服务列表。",
+            MakePill("添加自定义服务", PillButton.Kind.Primary, 132, 36,
+                (_, _) => OpenCustomServiceDialog()));
+
+        var custom = _draft.Services.Where(s => s.IsCustom).ToList();
+        if (custom.Count == 0)
+        {
+            var empty = AddCard(new SettingsCard());
+            empty.AddRow("还没有自定义服务", "点击上方「添加自定义服务」创建；创建后可点击条目修改配置。", null);
+        }
+        else
+        {
+            var list = AddCard(new ServiceListCard());
+            foreach (var cfg in custom)
+            {
+                var captured = cfg;
+                var item = new ServiceManagePanel(
+                    ServiceCatalog.DisplayName(cfg),
+                    CustomServiceDesc(cfg),
+                    "移除",
+                    PillButton.Kind.Danger,
+                    clickable: true);
+                item.Activated += (_, _) => BeginInvoke(new Action(() => ShowPage("services", captured.Id)));
+                item.ActionClicked += (_, _) => ConfirmRemoveCustomService(captured);
+                list.AddItem(item);
+            }
+        }
+    }
+
+    private static string CustomServiceDesc(ServiceConfig cfg)
+    {
+        string model = string.IsNullOrWhiteSpace(cfg.Model) ? "未填写模型" : cfg.Model.Trim();
+        return (HasCredentials(cfg) ? "" : "未完成配置 · ") + model + " · " + (cfg.Enabled ? "已启用" : "已停用") + " · 点击配置";
+    }
+
+    private void OpenCustomServiceDialog()
+    {
+        var existing = _draft.Services.Where(s => s.IsCustom).Select(s => ServiceCatalog.DisplayName(s)).ToList();
+        using var dlg = new CustomServiceDialog(existing);
+        if (dlg.ShowDialog(FindForm()) != DialogResult.OK || dlg.Result == null) return;
+        var cfg = dlg.Result;
+        lock (_host.Store.SyncRoot) _draft.Services.Add(cfg);
+        MarkChanged();
+        BeginInvoke(new Action(() => ShowPage("services", null, "custom", keepScroll: true)));
+    }
+
+    private void ConfirmRemoveCustomService(ServiceConfig cfg)
+    {
+        string name = ServiceCatalog.DisplayName(cfg);
+        if (!ConfirmDialog.Show(FindForm(), "移除自定义服务",
+                $"确定移除自定义服务「{name}」吗？其接口地址、API Key、模型与系统提示词都将一并删除，无法恢复。",
+                "移除", danger: true))
+            return;
+        bool fromDetail = _detailServiceId == cfg.Id;
+        lock (_host.Store.SyncRoot) _draft.Services.Remove(cfg);
+        MarkChanged();
+        BeginInvoke(new Action(() => ShowPage("services", null, "custom", keepScroll: !fromDetail)));
     }
 
     private void BuildServiceDetail(string id)
@@ -767,48 +955,68 @@ public sealed class ConfigForm : Form
             BuildServices();
             return;
         }
+        bool custom = cfg.IsCustom;
 
-        string intro = id switch
-        {
-            ServiceCatalog.VolcMt => "火山引擎机器翻译官方 API（AK/SK 签名）。按量后付费，每月前 200 万字符免费，超出 49 元 / 百万字符。需要先完成实名认证并在控制台申请开通。",
-            ServiceCatalog.Niutrans => "小牛翻译官方文本 API。每日赠送 100 积分（约 20 万字符），每日 0 点重置；需在控制台开通「文本 API」获取 APPID 与 API-KEY。",
-            ServiceCatalog.Baidu => "百度翻译官方通用 API。标准版 5 万字符 / 月；个人认证后高级版 100 万字符 / 月，按你的账号版本调整上限。需在开放平台开通「通用翻译」。",
-            ServiceCatalog.OpenAi => "任意 OpenAI Chat Completions 兼容接口，用于把译文交给自定义模型（OpenAI / DeepSeek / 通义千问 / 智谱 / 硅基流动 / Ollama 等）。",
-            _ => "",
-        };
+        string intro = custom
+            ? "自定义服务：OpenAI Chat Completions 兼容接口。修改后立即生效，译文由该接口返回。"
+            : id switch
+            {
+                ServiceCatalog.VolcMt => "火山引擎机器翻译官方 API（AK/SK 签名）。按量后付费，每月前 200 万字符免费，超出 49 元 / 百万字符。需要先完成实名认证并在控制台申请开通。",
+                ServiceCatalog.Niutrans => "小牛翻译官方文本 API。每日赠送 100 积分（约 20 万字符），每日 0 点重置；需在控制台开通「文本 API」获取 APPID 与 API-KEY。",
+                ServiceCatalog.Baidu => "百度翻译官方通用 API。标准版 5 万字符 / 月；个人认证后高级版 100 万字符 / 月，按你的账号版本调整上限。需在开放平台开通「通用翻译」。",
+                ServiceCatalog.OpenAi => "任意 OpenAI Chat Completions 兼容接口，用于把译文交给自定义模型（OpenAI / DeepSeek / 通义千问 / 智谱 / 硅基流动 / Ollama 等）。",
+                _ => "",
+            };
 
         var head = AddCard(new SettingsCard());
-        head.AddRow(ServiceCatalog.DisplayName(id), intro, MakePill("← 返回列表", PillButton.Kind.Bordered, 104, 34,
-            (_, _) => BeginInvoke(new Action(() => ShowPage("services")))));
+        head.AddRow(ServiceCatalog.DisplayName(cfg), intro,
+            MakePill(custom ? "← 返回自定义" : "← 返回列表", PillButton.Kind.Bordered, custom ? 120 : 104, 34,
+                (_, _) => BeginInvoke(new Action(() => ShowPage("services", null, custom ? "custom" : null)))));
 
         var card = AddCard(new SettingsCard());
         card.AddRow("启用此服务", "也可在服务列表直接切换开关。", MakeToggle(cfg.Enabled, v => cfg.Enabled = v));
 
-        switch (id)
+        if (custom)
         {
-            case ServiceCatalog.VolcMt:
-                card.AddRow("Access Key ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
-                card.AddRow("Secret Access Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
-                    MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
-                break;
-            case ServiceCatalog.Niutrans:
-                card.AddRow("APP ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
-                card.AddRow("API Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
-                    MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
-                break;
-            case ServiceCatalog.Baidu:
-                card.AddRow("APP ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
-                card.AddRow("密钥", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
-                    MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
-                break;
-            case ServiceCatalog.OpenAi:
-                card.AddRow("BaseUrl", "接口根地址，例如 https://api.deepseek.com/v1。",
-                    MakeInput(cfg.BaseUrl, 340, onChanged: v => cfg.BaseUrl = v.Trim()));
-                card.AddRow("API Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
-                    MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
-                card.AddRow("模型", "例如 gpt-4o-mini、deepseek-chat、qwen-mt-turbo。",
-                    MakeInput(cfg.Model, 240, onChanged: v => cfg.Model = v.Trim()));
-                break;
+            card.AddRow("显示名称", "在服务列表与翻译结果中显示的名称。",
+                MakeInput(cfg.Name, 340, maxLength: 40, onChanged: v => cfg.Name = v.Trim()));
+            card.AddRow("BaseUrl", "接口根地址，例如 https://api.deepseek.com/v1。",
+                MakeInput(cfg.BaseUrl, 340, onChanged: v => cfg.BaseUrl = v.Trim()));
+            card.AddRow("API Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
+                MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
+            card.AddRow("模型", "例如 gpt-4o-mini、deepseek-chat、qwen-mt-turbo。",
+                MakeInput(cfg.Model, 240, onChanged: v => cfg.Model = v.Trim()));
+            card.AddRow("系统提示词", "可选；留空使用默认翻译提示词。",
+                MakeInput(cfg.SystemPrompt, 340, onChanged: v => cfg.SystemPrompt = v));
+        }
+        else
+        {
+            switch (id)
+            {
+                case ServiceCatalog.VolcMt:
+                    card.AddRow("Access Key ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
+                    card.AddRow("Secret Access Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
+                        MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
+                    break;
+                case ServiceCatalog.Niutrans:
+                    card.AddRow("APP ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
+                    card.AddRow("API Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
+                        MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
+                    break;
+                case ServiceCatalog.Baidu:
+                    card.AddRow("APP ID", null, MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
+                    card.AddRow("密钥", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
+                        MakeInput(cfg.SecretKey, 340, password: true, onChanged: v => cfg.SecretKey = v.Trim()));
+                    break;
+                case ServiceCatalog.OpenAi:
+                    card.AddRow("BaseUrl", "接口根地址，例如 https://api.deepseek.com/v1。",
+                        MakeInput(cfg.BaseUrl, 340, onChanged: v => cfg.BaseUrl = v.Trim()));
+                    card.AddRow("API Key", "仅保存在本机配置文件中，使用 Windows DPAPI 按当前用户加密。",
+                        MakeInput(cfg.ApiKey, 340, password: true, onChanged: v => cfg.ApiKey = v.Trim()));
+                    card.AddRow("模型", "例如 gpt-4o-mini、deepseek-chat、qwen-mt-turbo。",
+                        MakeInput(cfg.Model, 240, onChanged: v => cfg.Model = v.Trim()));
+                    break;
+            }
         }
 
         if (ServiceQuota.IsTracking(cfg))
@@ -829,6 +1037,13 @@ public sealed class ConfigForm : Form
                     if (t.Length == 0) { cfg.QuotaLimit = -1; return; }
                     if (int.TryParse(t, out var n) && n >= 0) cfg.QuotaLimit = Math.Min(n, 100_000_000);
                 }));
+        }
+
+        if (custom)
+        {
+            var danger = AddCard(new SettingsCard());
+            danger.AddRow("移除自定义服务", "从自定义服务与服务列表中删除，接口地址、API Key 与模型配置会一并删除，无法恢复。",
+                MakePill("移除服务", PillButton.Kind.Danger, 96, 34, (_, _) => ConfirmRemoveCustomService(cfg)));
         }
 
         var note = AddCard(new SettingsCard());

@@ -50,8 +50,30 @@ public sealed class TranslationCoordinator : IDisposable
 
     public void Register(ITranslationService service) => _services[service.Id] = service;
 
-    public IReadOnlyList<ServiceConfig> EnabledServices(AppSettings settings) =>
-        settings.Services.Where(s => s.Enabled && _services.ContainsKey(s.Id)).ToList();
+    /// <summary>取得配置对应的服务实例；自定义服务按需注册 OpenAI 兼容实例。</summary>
+    private ITranslationService? ResolveService(ServiceConfig cfg)
+    {
+        if (_services.TryGetValue(cfg.Id, out var svc)) return svc;
+        if (cfg.IsCustom || ServiceCatalog.IsCustomId(cfg.Id))
+        {
+            svc = new OpenAiCompatibleService(cfg.Id, ServiceCatalog.DisplayName(cfg));
+            _services[cfg.Id] = svc;
+            return svc;
+        }
+        return null;
+    }
+
+    public IReadOnlyList<ServiceConfig> EnabledServices(AppSettings settings)
+    {
+        var list = new List<ServiceConfig>();
+        foreach (var s in settings.Services)
+        {
+            if (!s.Added || !s.Enabled) continue;
+            if (ResolveService(s) == null) continue;
+            list.Add(s);
+        }
+        return list;
+    }
 
     public async Task TranslateAsync(
         string text,
@@ -74,7 +96,8 @@ public sealed class TranslationCoordinator : IDisposable
         bool reservedAny = false;
         foreach (var cfg in configs)
         {
-            if (!_services.TryGetValue(cfg.Id, out var svc)) continue;
+            var svc = ResolveService(cfg);
+            if (svc == null) continue;
 
             // 离线服务的解码质量也会改变结果，纳入缓存键避免切换 beam 后命中旧译文
             var cacheVariant = svc.RequiresNetwork ? "" : "beam=" + AppSettings.NormalizeBeamSize(settings?.OfflineBeamSize ?? 1);
@@ -89,7 +112,7 @@ public sealed class TranslationCoordinator : IDisposable
             if (!online && svc.RequiresNetwork)
             {
                 // 没联网就不发请求：直接标记为「未联网」跳过，不产生网络错误
-                onUpdate(ServiceResult.Offline(cfg.Id, ServiceCatalog.DisplayName(cfg.Id)));
+                onUpdate(ServiceResult.Offline(cfg.Id, ServiceCatalog.DisplayName(cfg)));
                 continue;
             }
 
@@ -97,7 +120,7 @@ public sealed class TranslationCoordinator : IDisposable
             if (svc.RequiresNetwork && !Health.TryAcquire(cfg.Id, out var retryAfter))
             {
                 var seconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
-                onUpdate(ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg.Id),
+                onUpdate(ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg),
                     $"暂时跳过：连续失败，约 {seconds} 秒后自动重试（点重试可立即恢复）"));
                 continue;
             }
@@ -109,13 +132,13 @@ public sealed class TranslationCoordinator : IDisposable
                 reserved = ServiceQuota.CountChars(text);
                 if (!ServiceQuota.TryReserve(cfg, reserved, DateTimeOffset.Now, out var quotaError))
                 {
-                    onUpdate(ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg.Id), quotaError));
+                    onUpdate(ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg), quotaError));
                     continue;
                 }
                 reservedAny = true;
             }
 
-            onUpdate(ServiceResult.Running(cfg.Id, ServiceCatalog.DisplayName(cfg.Id)));
+            onUpdate(ServiceResult.Running(cfg.Id, ServiceCatalog.DisplayName(cfg)));
             tasks.Add(RunOneAsync(svc, cfg, text, effFrom, effTo, onUpdate, ct, reserved, cacheKey, useCache, settings));
         }
         if (reservedAny) QuotaChanged?.Invoke();
@@ -127,7 +150,7 @@ public sealed class TranslationCoordinator : IDisposable
         Action<ServiceResult> onUpdate, CancellationToken ct, int reservedChars, string cacheKey, bool useCache,
         AppSettings? settings)
     {
-        var timeoutSeconds = cfg.Id == ServiceCatalog.OpenAi ? 60 : 20;
+        var timeoutSeconds = cfg.Id == ServiceCatalog.OpenAi || cfg.IsCustom ? 60 : 20;
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         ServiceResult? result = null;
@@ -148,7 +171,7 @@ public sealed class TranslationCoordinator : IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            result = ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg.Id), $"请求超时（{timeoutSeconds}s）", timeoutSeconds * 1000);
+            result = ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg), $"请求超时（{timeoutSeconds}s）", timeoutSeconds * 1000);
         }
         catch (OperationCanceledException)
         {
@@ -156,7 +179,7 @@ public sealed class TranslationCoordinator : IDisposable
         }
         catch (Exception ex)
         {
-            result = ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg.Id), ex.Message);
+            result = ServiceResult.Fail(cfg.Id, ServiceCatalog.DisplayName(cfg), ex.Message);
         }
         finally
         {

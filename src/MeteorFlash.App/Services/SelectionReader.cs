@@ -47,9 +47,16 @@ public static class SelectionReader
             // PDF 阅读器（尤其 LaTeX 编译的 PDF）的 UIA 选区文本可能整体偏移：
             // 此时剪贴板 Ctrl+C 才是用户实际选中的内容，允许兜底时优先走剪贴板。
             var pdf = allowCopyFallback && preferPdfClipboard && PdfViewerDetector.IsPdfViewerForeground();
+            bool copyAttempted = false;
             if (allowCopyFallback && (clipboardFirst || pdf))
             {
-                var pdfCopied = Normalize(ClipboardCopyFallback.TryRead(ct, excludedProcesses));
+                // 热键路径：普通应用有选区时 Ctrl+C 很快改变剪贴板；无选区时序列号不变。
+                // 缩短普通应用的等待（PDF 阅读器可能较慢，仍保留完整等待），避免无选区时约 0.9s 才弹出面板。
+                int copyWaitMs = pdf ? 900 : (clipboardFirst ? 180 : 900);
+                int textWaitMs = pdf ? 500 : (clipboardFirst ? 350 : 500);
+                var pdfCopied = Normalize(ClipboardCopyFallback.TryRead(ct, excludedProcesses, false,
+                    1200, copyWaitMs, textWaitMs, out bool copySent));
+                copyAttempted = copySent;
                 if (pdfCopied.Length > 0) return pdfCopied;
                 if (pdf)
                 {
@@ -58,7 +65,9 @@ public static class SelectionReader
                     return "";
                 }
             }
-            var text = Normalize(ReadSelectionText(point, ct));
+            // 剪贴板优先路径已确认没有复制到内容时，只做轻量的祖先 / 焦点读取，不再向下遍历子树，
+            // 否则无选区场景的热键呼出仍会被 UI Automation 遍历拖慢。
+            var text = Normalize(ReadSelectionText(point, ct, deepSearch: !copyAttempted));
             if (text.Length > 0) return text;
             if (!allowCopyFallback) return "";
             var copied = ClipboardCopyFallback.TryRead(ct, excludedProcesses);
@@ -75,28 +84,28 @@ public static class SelectionReader
     }
 
     /// <summary>安全读取：优先 UIA（与鼠标位置一致的文本区），取不到退回前台焦点；再尝试经典 Edit 消息直读。</summary>
-    private static string ReadSelectionText(Point? point, CancellationToken ct)
+    private static string ReadSelectionText(Point? point, CancellationToken ct, bool deepSearch = true)
     {
-        var viaUia = ReadViaUia(point, ct);
+        var viaUia = ReadViaUia(point, ct, deepSearch);
         if (!string.IsNullOrWhiteSpace(viaUia)) return viaUia;
         try { return Win32SelectionReader.TryRead(point, ct); }
         catch { return ""; }
     }
 
-    private static string ReadViaUia(Point? point, CancellationToken ct)
+    private static string ReadViaUia(Point? point, CancellationToken ct, bool deepSearch = true)
     {
         var text = "";
         if (point is Point p)
         {
             AutomationElement? under = null;
             try { under = AutomationElement.FromPoint(new System.Windows.Point(p.X, p.Y)); } catch { }
-            if (under != null) text = ReadFromElement(under, ct);
+            if (under != null) text = ReadFromElement(under, ct, deepSearch);
             if (text.Length > 0) return text;
         }
 
         AutomationElement? focused = null;
         try { focused = AutomationElement.FocusedElement; } catch { }
-        return ReadFromElement(focused, ct);
+        return ReadFromElement(focused, ct, deepSearch);
     }
 
     internal static string ReadFromHandleForTest(IntPtr hwnd)
@@ -129,7 +138,7 @@ public static class SelectionReader
 
     internal static string ReadFromElementForTest(AutomationElement? el) => Normalize(ReadFromElement(el, CancellationToken.None));
 
-    private static string ReadFromElement(AutomationElement? start, CancellationToken ct)
+    private static string ReadFromElement(AutomationElement? start, CancellationToken ct, bool deepSearch = true)
     {
         if (start == null) return "";
 
@@ -147,7 +156,7 @@ public static class SelectionReader
         }
 
         // 2) 命中容器（如 Pane）而 TextPattern 实际在子文档/子文本上：有界向下查找，控制成本
-        return ReadFromDescendants(start, ct, maxDepth: 3, maxNodes: 24);
+        return deepSearch ? ReadFromDescendants(start, ct, maxDepth: 3, maxNodes: 24) : "";
     }
 
     private static string TryReadTextPattern(AutomationElement el, CancellationToken ct)

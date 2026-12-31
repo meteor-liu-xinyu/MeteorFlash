@@ -18,6 +18,7 @@ namespace MeteorFlash.App.Services;
 public static class ClipboardCopyFallback
 {
     private const int CopyWaitMs = 900;
+    private const int TextWaitMs = 500;
     private const int KeysReleaseTimeoutMs = 1200;
 
     private static readonly HashSet<string> TerminalProcesses = new(StringComparer.OrdinalIgnoreCase)
@@ -28,8 +29,18 @@ public static class ClipboardCopyFallback
     };
 
     /// <summary>尝试用一次 Ctrl+C 读取当前前台应用的选中文本；任何安全检查不通过或未复制到文本时返回空。</summary>
-    public static string TryRead(CancellationToken ct, string[]? excludedProcesses = null, bool bypassGuardForTest = false)
+    public static string TryRead(CancellationToken ct, string[]? excludedProcesses = null, bool bypassGuardForTest = false) =>
+        TryRead(ct, excludedProcesses, bypassGuardForTest, KeysReleaseTimeoutMs, CopyWaitMs, TextWaitMs, out _);
+
+    /// <summary>
+    /// 尝试用一次 Ctrl+C 读取当前前台应用的选中文本；等待时间可按调用场景收紧，并通过 copyAttempted
+    /// 区分「真正发出了 Ctrl+C（只是没复制到内容）」与「因安全检查 / 终端 / 按键未松开而跳过」。
+    /// 热键呼出面板对响应速度敏感，无选区时不应长时间等待剪贴板变化。
+    /// </summary>
+    public static string TryRead(CancellationToken ct, string[]? excludedProcesses, bool bypassGuardForTest,
+        int keysReleaseTimeoutMs, int copyWaitMs, int textWaitMs, out bool copyAttempted)
     {
+        copyAttempted = false;
         try
         {
             if (!bypassGuardForTest && !SelectionGuard.IsSafeForeground(excludedProcesses)) return "";
@@ -40,7 +51,7 @@ public static class ClipboardCopyFallback
             // 终端里 Ctrl+C 是中断信号，不能作为取词兜底
             if (!bypassGuardForTest && IsTerminalForeground()) return "";
 
-            if (!WaitKeysReleased(ct, KeysReleaseTimeoutMs)) return "";
+            if (!WaitKeysReleased(ct, keysReleaseTimeoutMs)) return "";
             // 等待按键松开期间前台可能已切换：发送前重新校验
             if (NativeMethods.GetForegroundWindow() != fg) return "";
             if (!bypassGuardForTest && !SelectionGuard.IsSafeForeground(excludedProcesses)) return "";
@@ -56,12 +67,12 @@ public static class ClipboardCopyFallback
                 uint before = NativeMethods.GetClipboardSequenceNumber();
                 if (SendCtrlC())
                 {
-                    copied = WaitClipboardChange(before, CopyWaitMs, ct);
+                    copyAttempted = true;
+                    copied = WaitClipboardChange(before, copyWaitMs, ct);
                     if (copied)
                     {
-                        // 序列号变化可能早于目标应用把数据完全写入剪贴板：稍等并轮询文本
-                        Thread.Sleep(25);
-                        text = WaitReadClipboardText(500, ct);
+                        // 序列号变化可能早于目标应用把数据完全写入剪贴板：立即轮询文本（不先固定等待）
+                        text = WaitReadClipboardText(textWaitMs, ct);
                     }
                 }
             }

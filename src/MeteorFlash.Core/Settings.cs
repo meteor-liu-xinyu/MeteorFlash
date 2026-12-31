@@ -8,6 +8,15 @@ public sealed class ServiceConfig
 {
     public string Id { get; set; } = "";
     public bool Enabled { get; set; }
+    /// <summary>
+    /// 是否已添加到服务设置列表。内置服务被「移除」时只置为 false，保留凭据与额度配置以便重新添加；
+    /// 旧版本配置没有此字段，默认 true（升级后已有服务全部继续显示）。
+    /// </summary>
+    public bool Added { get; set; } = true;
+    /// <summary>用户自建的自定义服务（OpenAI Chat Completions 兼容接口）。</summary>
+    public bool IsCustom { get; set; }
+    /// <summary>自定义服务的显示名称；内置服务为空，按 Id 取 ServiceCatalog 中的名称。</summary>
+    public string Name { get; set; } = "";
     /// <summary>凭据一：API Key / Access Key ID / App ID（按服务而定）。</summary>
     [JsonConverter(typeof(ProtectedStringConverter))]
     public string ApiKey { get; set; } = "";
@@ -23,11 +32,15 @@ public sealed class ServiceConfig
     public int QuotaUsed { get; set; }
     /// <summary>用量所属周期（月度 yyyy-MM / 每日 yyyy-MM-dd），跨期自动清零。</summary>
     public string QuotaPeriodKey { get; set; } = "";
+
+    public ServiceConfig Clone() => (ServiceConfig)MemberwiseClone();
 }
 
 public sealed class AppSettings
 {
-    public int SchemaVersion { get; set; } = 1;
+    /// <summary>2：服务列表支持「添加 / 移除」管理（ServiceConfig.Added）。</summary>
+    public const int CurrentSchemaVersion = 2;
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     // 翻译快捷键：有选中文本则划词翻译，没有则呼出面板（RegisterHotKey 字符串形式，见 HotkeySpec）
     public string Hotkey { get; set; } = "Ctrl+Alt+D";
@@ -113,7 +126,8 @@ public sealed class AppSettings
             var existing = Services.FirstOrDefault(s => s.Id == def.Id);
             if (existing == null)
             {
-                Services.Add(def);
+                // 克隆默认项：Defaults 是静态模板，不能让某个配置文件的修改污染其它实例
+                Services.Add(def.Clone());
             }
             else if (string.IsNullOrEmpty(existing.BaseUrl) && !string.IsNullOrEmpty(def.BaseUrl))
             {
@@ -124,6 +138,9 @@ public sealed class AppSettings
     }
 
     public ServiceConfig? Find(string id) => Services.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>已添加（显示在服务设置列表）的服务。</summary>
+    public IEnumerable<ServiceConfig> AddedServices() => Services.Where(s => s.Added);
 }
 
 public static class ServiceCatalog
@@ -137,6 +154,10 @@ public static class ServiceCatalog
     public const string VolcMt = "volc_mt";
     public const string Niutrans = "niutrans";
     public const string Baidu = "baidu";
+    public const string CustomIdPrefix = "custom_";
+
+    public const string DefaultOpenAiPrompt =
+        "You are a professional translation engine. Translate the user's text into the requested target language. Output only the translation, without explanations or quotes.";
 
     public static readonly ServiceConfig[] Defaults =
     {
@@ -152,9 +173,14 @@ public static class ServiceCatalog
         {
             Id = OpenAi, Enabled = false,
             BaseUrl = "https://api.openai.com/v1", Model = "gpt-4o-mini",
-            SystemPrompt = "You are a professional translation engine. Translate the user's text into the requested target language. Output only the translation, without explanations or quotes."
+            SystemPrompt = DefaultOpenAiPrompt
         },
     };
+
+    public static string NewCustomId() => CustomIdPrefix + Guid.NewGuid().ToString("N")[..8];
+
+    public static bool IsCustomId(string? id) =>
+        !string.IsNullOrEmpty(id) && id.StartsWith(CustomIdPrefix, StringComparison.OrdinalIgnoreCase);
 
     public static string DisplayName(string id) => id switch
     {
@@ -169,6 +195,49 @@ public static class ServiceCatalog
         Baidu => "百度翻译",
         _ => id,
     };
+
+    /// <summary>按配置取显示名称：自定义服务用用户填写的名称，内置服务用目录名称。</summary>
+    public static string DisplayName(ServiceConfig cfg) =>
+        cfg.IsCustom
+            ? (string.IsNullOrWhiteSpace(cfg.Name) ? "自定义服务" : cfg.Name.Trim())
+            : DisplayName(cfg.Id);
+
+    /// <summary>是否已具备发起翻译所需的最少配置（未配置凭据的内置服务添回列表时保持关闭）。</summary>
+    public static bool HasRequiredConfig(ServiceConfig cfg)
+    {
+        string baseUrl = (cfg.BaseUrl ?? "").Trim();
+        string model = (cfg.Model ?? "").Trim();
+        if (cfg.IsCustom) return baseUrl.Length > 0 && model.Length > 0;
+        return cfg.Id switch
+        {
+            VolcMt or Niutrans or Baidu => (cfg.ApiKey ?? "").Trim().Length > 0 && (cfg.SecretKey ?? "").Trim().Length > 0,
+            OpenAi => baseUrl.Length > 0 && model.Length > 0,
+            _ => true,
+        };
+    }
+
+    /// <summary>服务是否已保存过用户配置（凭据、额度、自定义接口等）；免配置服务没有可配置项。</summary>
+    public static bool HasUserConfiguration(ServiceConfig cfg)
+    {
+        if (cfg.IsCustom) return true;
+        if (cfg.Id is VolcMt or Niutrans or Baidu)
+        {
+            return (cfg.ApiKey ?? "").Trim().Length > 0 || (cfg.SecretKey ?? "").Trim().Length > 0 ||
+                   cfg.QuotaUsed > 0 || cfg.QuotaLimit != -1;
+        }
+        if (cfg.Id == OpenAi)
+        {
+            var def = Defaults.First(d => d.Id == OpenAi);
+            return (cfg.ApiKey ?? "").Trim().Length > 0 || cfg.QuotaUsed > 0 ||
+                   !string.Equals((cfg.BaseUrl ?? "").Trim(), def.BaseUrl, StringComparison.OrdinalIgnoreCase) ||
+                   !string.Equals((cfg.Model ?? "").Trim(), def.Model, StringComparison.OrdinalIgnoreCase) ||
+                   !string.Equals(cfg.SystemPrompt ?? "", def.SystemPrompt, StringComparison.Ordinal);
+        }
+        return false;
+    }
+
+    public static ServiceConfig? CreateDefault(string id) =>
+        Defaults.FirstOrDefault(d => d.Id == id)?.Clone();
 
     public static bool IsKeylessBuiltIn(string id) =>
         id is Volcengine or Tencent or Caiyun or Papago;
@@ -240,6 +309,14 @@ public sealed class SettingsStore
                     s.PanelOpacity = AppSettings.SnapOpacity(s.PanelOpacity);
                     s.SettingsOpacity = AppSettings.SnapOpacity(s.SettingsOpacity);
                     s.OfflineBeamSize = AppSettings.NormalizeBeamSize(s.OfflineBeamSize);
+                    // v1 → v2：服务列表改为可管理（添加 / 移除）。历史配置里的服务全部视为已添加，
+                    // 保持升级后服务列表与旧版完全一致；自定义服务本身即已添加。
+                    if (s.SchemaVersion < AppSettings.CurrentSchemaVersion)
+                    {
+                        // 旧版没有 Added 字段：现有条目一律视为已添加（反序列化默认值也是 true，此处显式兜底）
+                        foreach (var svc in s.Services) svc.Added = true;
+                        s.SchemaVersion = AppSettings.CurrentSchemaVersion;
+                    }
                     // 旧版进程名迁移（划词排除列表）
                     if (s.SelectionExcludeProcesses is { Length: > 0 })
                         s.SelectionExcludeProcesses = s.SelectionExcludeProcesses
@@ -262,11 +339,12 @@ public sealed class SettingsStore
         return new AppSettings();
     }
 
-    private readonly object _saveLock = new();
+    /// <summary>配置读写共用锁：用量回调可能在后台线程触发保存，界面增删服务列表时需持有同一把锁。</summary>
+    public object SyncRoot { get; } = new();
 
     public void Save()
     {
-        lock (_saveLock)
+        lock (SyncRoot)
         {
             try
             {

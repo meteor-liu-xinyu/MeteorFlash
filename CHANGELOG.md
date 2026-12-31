@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions use [Semantic Versioning](https://semver.org/).
 
+## [1.1.4] - 2026-12-31
+
+### Added
+
+- Service management in Settings → Services: the bottom bar now has persistent **Built-in services** and **Custom services** entries, each opening a secondary page to add or remove services. The main service list shows only added services, and the built-in library lists all services preset in the app.
+- Custom services: create, edit and remove OpenAI Chat Completions compatible endpoints with a custom display name (BaseUrl, API key, model, system prompt); credentials remain DPAPI-protected in local settings.
+
+### Performance
+
+- Faster hotkey panel opening: after the clipboard copy attempt for regular (non-PDF) applications, the wait for a clipboard change is capped at 180 ms instead of 900 ms, and when the copy produced nothing the UI Automation fallback skips deep subtree traversal. PDF viewers keep the full wait for slow readers.
+- Removed the fixed 25 ms delay before reading copied clipboard text, avoided a duplicate layout pass when setting selected text, pre-created the panel window handle at startup, and delayed starting translation/settings persistence until after the panel has painted.
+
+### Changed
+
+- Removing a built-in service hides it from the service list while keeping its credentials, quota usage and other settings, so it can be added back later. A restored service starts enabled only when it already has the required configuration. Removing an enabled service or one with saved configuration asks for confirmation first; enabled or configured custom services also confirm before removal.
+- Settings schema bumped to v2; configurations from older versions are migrated automatically so every service present before the upgrade stays added to the list.
+
 ## [1.1.2] - 2026-12-23
 
 ### Fixed
@@ -51,6 +68,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Initial public release: pot-style translation panel, selection assistant, global hotkey, keyless online services, official API services with quota protection, OpenAI-compatible endpoint, ECDICT offline dictionary, OPUS-MT ONNX en↔zh offline translation, tray, single instance, auto-start, Chinese/English UI and per-user installer.
 
+[1.1.4]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.2...v1.1.4
 [1.1.2]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v0.1.0...v1.1.0

@@ -34,6 +34,7 @@ public sealed class AppController : ApplicationContext, IPanelHost
         };
 
         Panel = new PanelForm(this);
+        Panel.Preload();
         Toolbar = new ToolbarForm();
         Selection = new SelectionAssistant(Toolbar, () => Settings)
         {

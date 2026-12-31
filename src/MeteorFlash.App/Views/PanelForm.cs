@@ -45,6 +45,7 @@ public sealed partial class PanelForm : Form
     private float _footerCy = 115;
     private bool _layoutValid;
     private bool _inLayout;
+    private bool _suppressLayout;
     private CancellationTokenSource? _cts;
     private long _requestSeq;
     private LangPopup? _langPopup;
@@ -191,7 +192,8 @@ public sealed partial class PanelForm : Form
         {
             _dynamicTimer.Stop();
             _suppressDynamic = true;
-            try { _input.Text = text; } finally { _suppressDynamic = false; }
+            _suppressLayout = true; // 设置文本后下面统一 Relayout 一次，避免重复测量
+            try { _input.Text = text; } finally { _suppressDynamic = false; _suppressLayout = false; }
         }
         _lastAnchor = anchor ?? Cursor.Position;
 
@@ -220,7 +222,22 @@ public sealed partial class PanelForm : Form
         }
 
         if (translate && !string.IsNullOrWhiteSpace(_input.Text))
-            _ = TranslateAsync(_input.Text);
+        {
+            // 先把面板画出来并返回消息循环，再做保存设置 / 翻译等同步准备工作，减少快捷键唤起后的首帧延迟
+            var translateText = _input.Text;
+            try
+            {
+                if (IsHandleCreated) BeginInvoke(new Action(() => { if (!IsDisposed && Visible) _ = TranslateAsync(translateText); }));
+                else _ = TranslateAsync(translateText);
+            }
+            catch { _ = TranslateAsync(translateText); }
+        }
+    }
+
+    /// <summary>启动时预创建窗口句柄，避免首次快捷键呼出时再承担句柄创建开销。</summary>
+    internal void Preload()
+    {
+        if (!IsDisposed) _ = Handle;
     }
 
     public void ShowPanel(Point? anchor = null)
@@ -297,12 +314,12 @@ public sealed partial class PanelForm : Form
         var configs = _host.Coordinator.EnabledServices(settings);
         if (configs.Count == 0)
         {
-            _results.Add(ServiceResult.Fail("none", "未启用服务", "未启用任何翻译服务，请在「设置 → 服务」中开启"));
+            _results.Add(ServiceResult.Fail("none", "未启用服务", "未启用任何翻译服务，请在「设置 → 服务」中添加并开启"));
         }
         else
         {
             foreach (var cfg in configs)
-                _results.Add(ServiceResult.Running(cfg.Id, ServiceCatalog.DisplayName(cfg.Id)));
+                _results.Add(ServiceResult.Running(cfg.Id, ServiceCatalog.DisplayName(cfg)));
         }
 
         Recompute();
@@ -396,6 +413,7 @@ public sealed partial class PanelForm : Form
     private void OnInputChanged()
     {
         if (!IsHandleCreated) return;
+        if (_suppressLayout) return;
         if (!_suppressDynamic)
         {
             _dynamicTimer.Stop();
@@ -1079,7 +1097,7 @@ public sealed partial class PanelForm : Form
         // 头部
         Draw.Fill(g, p.Card2, x, y, cardW, CardHeaderH, 10, 10, 0, 0);
         Draw.ServiceBadge(g, r.ServiceName, x + 18, y + 15);
-        bool latin = r.ServiceId is ServiceCatalog.OpenAi or ServiceCatalog.Papago;
+        bool latin = r.ServiceId is ServiceCatalog.OpenAi or ServiceCatalog.Papago || ServiceCatalog.IsCustomId(r.ServiceId);
         Draw.Text(g, r.ServiceName, 14, p.Fg, x + 32, y + 8f, false, latin ? Draw.LatinFont : Draw.UiFont);
 
         string status = r.Status switch

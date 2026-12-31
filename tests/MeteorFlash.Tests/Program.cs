@@ -35,6 +35,7 @@ internal static class Program
         TestSelectionGuard();
         TestLanguage();
         TestSettings();
+        TestServiceManagement();
         TestApiKeyServices();
         TestServiceQuota();
         TestPanelForm();
@@ -222,6 +223,110 @@ internal static class Program
         Check(!File.ReadAllText(tmpHotkey).Contains("HotkeySelection") && !File.ReadAllText(tmpHotkey).Contains("HotkeyPanel"), "legacy hotkey not persisted");
         Directory.Delete(Path.GetDirectoryName(tmpHotkey)!, true);
 
+    }
+
+    private static void TestServiceManagement()
+    {
+        Console.WriteLine("[ServiceManagement]");
+        var dir = Path.Combine(Path.GetTempPath(), "MeteorFlash-test-manage-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // 1) 历史版本（无 Added / SchemaVersion 1 / 缺字段）升级：已有服务全部视为已添加，凭据保留
+            var legacy = Path.Combine(dir, "legacy.json");
+            File.WriteAllText(legacy,
+                "{\"SchemaVersion\":1,\"Services\":[" +
+                "{\"Id\":\"volcengine\",\"Enabled\":true}," +
+                "{\"Id\":\"baidu\",\"Enabled\":true,\"ApiKey\":\"legacy-app\",\"SecretKey\":\"legacy-sec\",\"QuotaUsed\":42}," +
+                "{\"Id\":\"openai\",\"Enabled\":false,\"BaseUrl\":\"https://example.com/v1\",\"Model\":\"my-model\"}]}");
+            var st = new SettingsStore(legacy);
+            Eq(st.Current.SchemaVersion, AppSettings.CurrentSchemaVersion, "legacy schema upgraded");
+            Check(st.Current.Services.All(s => s.Added), "legacy services all added");
+            Eq(st.Current.Find(ServiceCatalog.Baidu)!.ApiKey, "legacy-app", "legacy credential kept");
+            Eq(st.Current.Find(ServiceCatalog.Baidu)!.QuotaUsed, 42, "legacy quota kept");
+            Eq(st.Current.Find(ServiceCatalog.OpenAi)!.Model, "my-model", "legacy openai config kept");
+            Check(st.Current.Find(ServiceCatalog.Papago) != null && st.Current.Find(ServiceCatalog.Papago)!.Added,
+                "missing builtin added with added=true");
+
+            // 2) 移除内置服务：软移除不丢配置，重载后也不会被 EnsureDefaults 复活
+            var pap = st.Current.Find(ServiceCatalog.Papago)!;
+            pap.Added = false;
+            pap.Enabled = false;
+            st.Save();
+            var st2 = new SettingsStore(legacy);
+            Check(!st2.Current.Find(ServiceCatalog.Papago)!.Added, "removed builtin stays removed after reload");
+            Check(st2.Current.AddedServices().All(s => s.Id != ServiceCatalog.Papago), "added services excludes removed");
+
+            // 3) 新版本首次生成默认配置：全部内置服务均已添加
+            var freshPath = Path.Combine(dir, "fresh.json");
+            var fresh = new SettingsStore(freshPath);
+            fresh.Save();
+            var fresh2 = new SettingsStore(freshPath);
+            Eq(fresh2.Current.SchemaVersion, AppSettings.CurrentSchemaVersion, "fresh schema version");
+            foreach (var def in ServiceCatalog.Defaults)
+                Check(fresh2.Current.Find(def.Id)!.Added, "fresh default added: " + def.Id);
+
+            // 4) 默认项是克隆：单个配置修改不污染静态模板 / 其它实例
+            var d1 = ServiceCatalog.CreateDefault(ServiceCatalog.Volcengine)!;
+            var d2 = ServiceCatalog.CreateDefault(ServiceCatalog.Volcengine)!;
+            Check(!ReferenceEquals(d1, d2), "default clone creates new instance");
+            d1.BaseUrl = "mutated";
+            Eq(d2.BaseUrl, "", "default clone isolated");
+
+            // 5) 自定义服务：字段持久化、显示名称、标识识别
+            var custom = new ServiceConfig
+            {
+                Id = ServiceCatalog.NewCustomId(), IsCustom = true, Name = "我的 DeepSeek",
+                BaseUrl = "https://api.deepseek.com/v1", ApiKey = "sk-test", Model = "deepseek-chat",
+                SystemPrompt = "custom prompt", Added = true, Enabled = true,
+            };
+            Check(ServiceCatalog.IsCustomId(custom.Id), "custom id prefix");
+            Eq(ServiceCatalog.DisplayName(custom), "我的 DeepSeek", "custom display name");
+            fresh2.Current.Services.Add(custom);
+            fresh2.Save();
+            var fresh3 = new SettingsStore(freshPath);
+            var c2 = fresh3.Current.Find(custom.Id);
+            Check(c2 != null && c2.IsCustom && c2.Name == "我的 DeepSeek" && c2.BaseUrl == "https://api.deepseek.com/v1"
+                  && c2.ApiKey == "sk-test" && c2.Model == "deepseek-chat" && c2.SystemPrompt == "custom prompt",
+                "custom service persisted");
+            Check(c2 != null && c2.Added && c2.Enabled, "custom service added/enabled persisted");
+
+            // 5.1) 移除确认判定：已启用或已保存配置的服务才需要确认
+            Check(!ServiceCatalog.HasUserConfiguration(new ServiceConfig { Id = ServiceCatalog.Papago }),
+                "keyless service has no user config");
+            Check(ServiceCatalog.HasUserConfiguration(new ServiceConfig { Id = ServiceCatalog.Baidu, ApiKey = "a" }),
+                "keyed service with credential counts configured");
+            Check(ServiceCatalog.HasUserConfiguration(new ServiceConfig { Id = ServiceCatalog.Baidu, QuotaLimit = 0 }),
+                "keyed service with custom quota counts configured");
+            Check(!ServiceCatalog.HasUserConfiguration(ServiceCatalog.CreateDefault(ServiceCatalog.OpenAi)!),
+                "default openai config has no user config");
+            var openAiEdited = ServiceCatalog.CreateDefault(ServiceCatalog.OpenAi)!;
+            openAiEdited.ApiKey = "sk-x";
+            Check(ServiceCatalog.HasUserConfiguration(openAiEdited), "openai with key counts configured");
+            Check(ServiceCatalog.HasUserConfiguration(custom), "custom service counts configured");
+
+            // 6) 协调器：仅 Added && Enabled 的服务参与翻译；自定义服务按需解析
+            var settings = new AppSettings();
+            settings.EnsureDefaults();
+            foreach (var s in settings.Services) { s.Enabled = false; s.Added = true; }
+            var volc = settings.Find(ServiceCatalog.Volcengine)!;
+            volc.Enabled = true;
+            volc.Added = false;
+            settings.Services.Add(new ServiceConfig
+            {
+                Id = ServiceCatalog.NewCustomId(), IsCustom = true, Name = "X", BaseUrl = "https://x.test/v1",
+                Model = "m", Added = true, Enabled = true,
+            });
+            using var coord = new TranslationCoordinator(Path.Combine(dir, "models"), null, dir, 1);
+            var enabled = coord.EnabledServices(settings);
+            Check(enabled.All(s => s.Added), "enabled services are added");
+            Check(enabled.All(s => s.Id != ServiceCatalog.Volcengine), "removed service not enabled");
+            Check(enabled.Any(s => s.IsCustom && s.Name == "X"), "custom service resolved by coordinator");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 
     private static void TestApiKeyServices()

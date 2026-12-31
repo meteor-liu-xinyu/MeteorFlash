@@ -943,6 +943,139 @@ internal sealed class ServiceItemPanel : Panel
     }
 }
 
+/// <summary>服务管理列表条目：名称 / 说明 + 右侧添加或移除按钮；可选点击整行进入配置。</summary>
+internal sealed class ServiceManagePanel : Panel
+{
+    private readonly string _name;
+    private readonly string _desc;
+    private readonly bool _clickable;
+    private bool _hover;
+
+    public PillButton ActionButton { get; }
+
+    /// <summary>点击条目（按钮以外区域）时触发。</summary>
+    public event EventHandler? Activated;
+    /// <summary>点击右侧添加 / 移除按钮时触发。</summary>
+    public event EventHandler? ActionClicked;
+
+    public ServiceManagePanel(string name, string desc, string actionText, PillButton.Kind actionKind, bool clickable = false)
+    {
+        _name = name;
+        _desc = desc;
+        _clickable = clickable;
+        if (clickable) Cursor = Cursors.Hand;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = ThemeManager.Current.Card1;
+        ActionButton = new PillButton
+        {
+            Text = actionText,
+            Variant = actionKind,
+            FontPx = 13f,
+            BackColor = ThemeManager.Current.Card2,
+            Size = new Size(72, 32),
+        };
+        ActionButton.Click += (_, _) => ActionClicked?.Invoke(this, EventArgs.Empty);
+        Controls.Add(ActionButton);
+        ApplyScale();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ApplyScale();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        ApplyScale();
+    }
+
+    private void ApplyScale()
+    {
+        float s = DpiUtil.S(this);
+        int h = (int)Math.Round(64 * s);
+        if (Height != h) Height = h;
+        var sz = new Size((int)Math.Round(72 * s), (int)Math.Round(32 * s));
+        if (ActionButton.Size != sz) ActionButton.Size = sz;
+        LayoutAction();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        LayoutAction();
+    }
+
+    private void LayoutAction()
+    {
+        if (ActionButton == null) return;
+        float s = DpiUtil.S(this);
+        ActionButton.Location = new Point(Width - (int)Math.Round(14 * s) - ActionButton.Width,
+            (Height - ActionButton.Height) / 2);
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        if (!_clickable) return;
+        _hover = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (!_clickable) return;
+        _hover = false;
+        Invalidate();
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (!_clickable || e.Button != MouseButtons.Left) return;
+        // 按钮是子控件，点击它不会进入这里
+        Activated?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static string Fit(Graphics g, string s, float px, float maxW)
+    {
+        if (string.IsNullOrEmpty(s) || maxW <= 0) return s ?? "";
+        if (Draw.Measure(g, s, px).Width <= maxW) return s;
+        for (int n = s.Length - 1; n > 0; n--)
+        {
+            var t = s[..n] + "…";
+            if (Draw.Measure(g, t, px).Width <= maxW) return t;
+        }
+        return "…";
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Draw.SetupGraphics(g);
+        float s = DpiUtil.S(this);
+        var p = ThemeManager.Current;
+        g.Clear(BackColor);
+        if (Width <= 0 || Height <= 0) return;
+        g.ScaleTransform(s, s);
+        float w = Width / s, h = Height / s;
+        Draw.Fill(g, _hover ? ColorUtil.Mix(p.Card2, p.Hover, 0.5f) : p.Card2, 0, 0, w, h, 12f);
+        Draw.ServiceBadge(g, _name, 30f, h / 2f, 28f);
+        float textMax = Math.Max(40f, ActionButton.Left / s - 54f - 12f);
+        Draw.Text(g, Fit(g, _name, 15, textMax), 15, p.Fg, 54, h / 2f - 18);
+        Draw.Text(g, Fit(g, _desc, 12, textMax), 12, p.Dim, 54, h / 2f + 3);
+        if (_clickable)
+        {
+            float cx = ActionButton.Left / s - 14f;
+            Draw.Line(g, p.Dim, 1.6f, cx - 2.2f, h / 2f - 5f, cx + 2.4f, h / 2f, cx - 2.2f, h / 2f + 5f);
+        }
+    }
+}
+
 /// <summary>关于页：居中 Logo + 标题 + 版本 + 信息。</summary>
 internal sealed class AboutView : Control
 {

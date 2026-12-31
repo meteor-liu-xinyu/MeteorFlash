@@ -17,7 +17,7 @@ internal static class SelfTest
         {
             var store = new SettingsStore();
             using var coord = new TranslationCoordinator(Path.Combine(AppContext.BaseDirectory, "models"));
-            var cfg = store.Current.Services.Where(s => s.Enabled && s.Id != ServiceCatalog.Local && s.Id != ServiceCatalog.OpenAi).ToList();
+            var cfg = store.Current.Services.Where(s => s.Added && s.Enabled && s.Id != ServiceCatalog.Local && s.Id != ServiceCatalog.OpenAi).ToList();
             foreach (var text in new[] { "Hello, world!", "今天天气不错，我们去公园散步吧。" })
             {
                 Console.WriteLine($"=== {text}");
@@ -257,11 +257,16 @@ internal static class SelfTest
             var notches = args.Length > 5 && int.TryParse(args[5], out var n) ? n : 0;
             foreach (var page in pages)
             {
-                // 支持 "service:<服务id>" 渲染服务配置二级页
+                // 支持 "service:<服务id>" 渲染服务配置二级页，"manage:builtin|custom" 渲染服务管理页
                 if (page.StartsWith("service:", StringComparison.Ordinal))
                 {
                     form.ShowPageInternal("services");
                     form.ShowServiceDetailForTest(page["service:".Length..]);
+                }
+                else if (page.StartsWith("manage:", StringComparison.Ordinal))
+                {
+                    form.ShowPageInternal("services");
+                    form.ShowServiceManagerForTest(page["manage:".Length..]);
                 }
                 else
                 {
