@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/) and versions use [Semantic Versioning](https://semver.org/).
 
+## [1.1.5] - 2027-01-01
+
+### Fixed
+
+- Translation panel mouse-wheel scrolling direction now matches Windows conventions: wheel up scrolls toward the top of the results, wheel down scrolls toward the bottom (both on the result list and while the pointer is over the source input box).
+
 ## [1.1.4] - 2026-12-31
 
 ### Added
@@ -68,6 +74,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Initial public release: pot-style translation panel, selection assistant, global hotkey, keyless online services, official API services with quota protection, OpenAI-compatible endpoint, ECDICT offline dictionary, OPUS-MT ONNX en↔zh offline translation, tray, single instance, auto-start, Chinese/English UI and per-user installer.
 
+[1.1.5]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.2...v1.1.4
 [1.1.2]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/meteor-liu-xinyu/MeteorFlash/compare/v1.1.0...v1.1.1

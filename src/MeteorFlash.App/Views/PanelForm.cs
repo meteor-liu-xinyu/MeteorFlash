@@ -110,7 +110,7 @@ public sealed partial class PanelForm : Form
         Controls.Add(_input);
         _input.TextChanged += (_, _) => OnInputChanged();
         _input.KeyDown += OnInputKeyDown;
-        _input.MouseWheel += (_, e) => ScrollBy(-e.Delta);
+        _input.MouseWheel += (_, e) => ScrollBy(e.Delta);
 
         _deactivateTimer = new System.Windows.Forms.Timer { Interval = 150 };
         _deactivateTimer.Tick += OnDeactivateTick;
@@ -139,7 +139,7 @@ public sealed partial class PanelForm : Form
             _deactivateTimer.Start();
         };
         KeyDown += OnFormKeyDown;
-        MouseWheel += (_, e) => ScrollBy(-e.Delta);
+        MouseWheel += (_, e) => ScrollBy(e.Delta);
         MouseMove += OnFormMouseMove;
         MouseLeave += (_, _) => { Cursor = Cursors.Default; if (_hover.Length > 0) { _hover = ""; Invalidate(); } };
         MouseDown += OnFormMouseDown;
